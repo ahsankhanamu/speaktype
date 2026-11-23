@@ -79,6 +79,46 @@ jobs:
         with:
           files: apps/widget/src-tauri/target/release/bundle/dmg/*.dmg
 
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> apps/widget/src-tauri/target
+
+      - name: Fetch whisper.cpp sidecar
+        shell: bash
+        run: ./tools/build/fetch-whisper-windows.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # The Tauri build runs the web UI's build first, which needs the workspace packages.
+      - run: npm ci
+
+      - name: Install tauri-cli
+        run: cargo install tauri-cli
+
+      # TODO(code signing): the installer is unsigned for now. Sign it before
+      # this step ships to users, either with Azure Trusted Signing or signtool
+      # (signtool sign /fd SHA256 /tr http://timestamp.digicert.com ...).
+      # That needs signing credentials configured as repository secrets; none
+      # are referenced yet on purpose.
+      - name: Build NSIS installer
+        working-directory: apps/widget
+        run: cargo tauri build --bundles nsis
+
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: apps/widget/src-tauri/target/release/bundle/nsis/SpeakType_*_x64-setup.exe
+
   build-server:
     runs-on: ubuntu-latest
     steps:
