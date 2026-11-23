@@ -155,6 +155,7 @@ fn window_rect(window: &WebviewWindow) -> Option<ScreenRect> {
 /// the whole display below the menu bar. The Dock doesn't count: it rarely
 /// spans the width, and moving a pill up past it would throw it far from
 /// the bubble; staying on screen is all that matters.
+#[cfg(not(target_os = "windows"))]
 fn work_area(window: &WebviewWindow, home: (f64, f64)) -> Option<ScreenRect> {
     let logical = |m: &tauri::Monitor| {
         let scale = m.scale_factor();
@@ -167,6 +168,34 @@ fn work_area(window: &WebviewWindow, home: (f64, f64)) -> Option<ScreenRect> {
             y: top.max(y),
             width: size.width as f64 / scale,
             height: bottom - top.max(y),
+        }
+    };
+    let monitors = window.available_monitors().ok()?;
+    let areas: Vec<ScreenRect> = monitors.iter().map(logical).collect();
+    let distance = |a: &ScreenRect| {
+        let dx = (a.x - home.0).max(home.0 - a.right()).max(0.0);
+        let dy = (a.y - home.1).max(home.1 - a.bottom()).max(0.0);
+        dx * dx + dy * dy
+    };
+    areas
+        .into_iter()
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+}
+
+/// Where the widget may draw on the display `home` is on, in logical points.
+/// Windows: the taskbar spans a whole monitor edge and always stays on top,
+/// so the work area is the whole story — a stage or pill that ignored its
+/// bottom would open under the taskbar.
+#[cfg(target_os = "windows")]
+fn work_area(window: &WebviewWindow, home: (f64, f64)) -> Option<ScreenRect> {
+    let logical = |m: &tauri::Monitor| {
+        let scale = m.scale_factor();
+        let area = m.work_area();
+        ScreenRect {
+            x: area.position.x as f64 / scale,
+            y: area.position.y as f64 / scale,
+            width: area.size.width as f64 / scale,
+            height: area.size.height as f64 / scale,
         }
     };
     let monitors = window.available_monitors().ok()?;
@@ -228,6 +257,10 @@ pub fn layout_widget(
     size: Extent,
     inset: f64,
 ) -> Result<ScreenRect, IpcError> {
+    // The layout the pointer poll reads is set below; the poll itself starts
+    // here, because the widget always lays out once at startup.
+    #[cfg(target_os = "windows")]
+    watch_pointer(&window);
     let fail = |e: String| IpcError::new("widgetLayout", e);
     let current = window_rect(&window).ok_or_else(|| fail("The widget has no frame.".into()))?;
     let mut layout = LAYOUT.lock().map_err(|e| fail(e.to_string()))?;
@@ -257,6 +290,8 @@ fn same_rect(a: ScreenRect, b: ScreenRect) -> bool {
 #[tauri::command]
 #[specta::specta]
 pub fn set_widget_hit_regions(window: WebviewWindow, regions: Vec<ScreenRect>) {
+    #[cfg(target_os = "windows")]
+    watch_pointer(&window);
     if let Ok(mut layout) = LAYOUT.lock() {
         layout.regions = regions;
     }
@@ -288,7 +323,44 @@ fn update_pass_through(window: &WebviewWindow) {
         drop(layout);
         let _ = window.set_ignore_cursor_events(pass);
     }
-    #[cfg(not(target_os = "macos"))]
+    // Windows: the same rule, on the global cursor position (physical, with a
+    // top-left origin, so no y-flip is needed).
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+        let Ok(mut layout) = LAYOUT.lock() else {
+            return;
+        };
+        let Some(frame) = layout.frame else {
+            return;
+        };
+        let Ok(scale) = window.scale_factor() else {
+            return;
+        };
+        let mut point = POINT { x: 0, y: 0 };
+        // SAFETY: a plain out-pointer to a stack POINT.
+        if unsafe { GetCursorPos(&mut point) } == 0 {
+            return;
+        }
+        let local = (
+            point.x as f64 / scale - frame.x,
+            point.y as f64 / scale - frame.y,
+        );
+        let pass = !layout.regions.iter().any(|r| r.contains(local));
+        // A held button means a press or drag on the widget is under way;
+        // switching to click-through now would cut the drag off (see macOS).
+        let button_down = unsafe { GetAsyncKeyState(VK_LBUTTON as i32) } < 0;
+        if layout.passing == Some(pass) || (pass && button_down && layout.passing == Some(false)) {
+            return;
+        }
+        layout.passing = Some(pass);
+        drop(layout);
+        let _ = window.set_ignore_cursor_events(pass);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = window;
 }
 
@@ -324,6 +396,30 @@ pub fn watch_pointer(window: &WebviewWindow) {
         unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &local) },
     );
     std::mem::forget(monitors);
+}
+
+/// Whether the Windows pointer poll is already running.
+#[cfg(target_os = "windows")]
+static POINTER_WATCHED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Follow the pointer on Windows. AppKit's event monitors don't exist here, so
+/// a short poll of the global cursor drives `update_pass_through` the same way
+/// (an idle pointer costs one `GetCursorPos` a tick, and the window is only
+/// touched when the pass-through decision changes). Started with the widget's
+/// first layout or hit-region report; runs for the app's lifetime, like the
+/// monitors macOS installs from its panel setup in `lib.rs`.
+#[cfg(target_os = "windows")]
+fn watch_pointer(window: &WebviewWindow) {
+    use std::sync::atomic::Ordering;
+    if POINTER_WATCHED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let window = window.clone();
+    std::thread::spawn(move || loop {
+        update_pass_through(&window);
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    });
 }
 
 /// Asks the widget to lay out again.
