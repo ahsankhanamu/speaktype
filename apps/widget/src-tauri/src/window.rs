@@ -104,6 +104,23 @@ pub fn visible_frame(window: &WebviewWindow) -> Option<Region> {
     })
 }
 
+/// Make `window` float above every app without ever taking keyboard focus:
+/// topmost, non-activating and off the taskbar — the Windows counterpart of
+/// the non-activating panel macOS sets up in `lib.rs`. Clicking the widget must
+/// never move focus off the app being dictated into, or the paste lands in the
+/// wrong place. Idempotent, so callers can reapply it on every placement.
+///
+/// These go through Tauri, not `SetWindowLongPtrW`: tao rebuilds GWL_EXSTYLE
+/// from its own flags on every flag change (each click-through toggle of the
+/// pointer poll is one), which would silently drop a hand-set
+/// WS_EX_NOACTIVATE. Its FOCUSABLE flag is that same bit, kept across rewrites.
+#[cfg(target_os = "windows")]
+pub(crate) fn float_window(window: &WebviewWindow) {
+    let _ = window.set_focusable(false);
+    let _ = window.set_always_on_top(true);
+    let _ = window.set_skip_taskbar(true);
+}
+
 /// Place the widget at `corner` and return the position, for the caller to
 /// store.
 pub fn place_at_corner(window: &WebviewWindow, corner: WidgetCorner) -> Option<Point> {
@@ -123,6 +140,26 @@ pub fn place_at_corner(window: &WebviewWindow, corner: WidgetCorner) -> Option<P
     Some(point)
 }
 
+/// The rect the fallback placements work against: on Windows the work area,
+/// because the taskbar can sit on any edge and always stays on top — a
+/// default or corrected position must not land under it.
+#[cfg(target_os = "windows")]
+fn monitor_for_window(window: &WebviewWindow) -> Option<(i32, i32, i32, i32)> {
+    let monitor = window
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.current_monitor().ok().flatten())?;
+    let area = monitor.work_area();
+    Some((
+        area.position.x,
+        area.position.y,
+        area.size.width as i32,
+        area.size.height as i32,
+    ))
+}
+
+#[cfg(not(target_os = "windows"))]
 fn monitor_for_window(window: &WebviewWindow) -> Option<(i32, i32, i32, i32)> {
     let monitor = window
         .primary_monitor()
@@ -246,6 +283,11 @@ pub fn apply_saved_position(window: &WebviewWindow, x: f64, y: f64) -> (f64, f64
 /// where the square around the bubble goes; its stage follows.
 fn move_window(window: &WebviewWindow, x: i32, y: i32) -> tauri::Result<()> {
     if window.label() == "main" {
+        // The widget floats above every app and never takes keyboard focus
+        // (see `float_window`). Every placement reapplies it: cheap, idempotent,
+        // and it covers the startup placement whichever path takes it.
+        #[cfg(target_os = "windows")]
+        float_window(window);
         return crate::widget_frame::move_square_to(window, PhysicalPosition::new(x, y));
     }
     window.set_position(tauri::Position::Physical(PhysicalPosition { x, y }))

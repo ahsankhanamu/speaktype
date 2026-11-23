@@ -978,9 +978,56 @@ pub fn open_system_pane(pane: String) -> Result<(), String> {
 
 #[tauri::command]
 #[specta::specta]
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn open_system_pane(_pane: String) -> Result<(), String> {
     Err("System preferences not supported on this platform".to_string())
+}
+
+/// The macOS pane identifiers the frontend sends (e.g.
+/// `com.apple.preference.security?Privacy_Microphone`), mapped to the
+/// Windows Settings pages they stand for. Windows has no per-app
+/// Accessibility or Screen Capture permission, so those land on the nearest
+/// pages; anything unknown opens the Settings home.
+#[cfg(target_os = "windows")]
+fn settings_uri(pane: &str) -> &str {
+    // The pane name is the part after the '?' (or the whole string).
+    let pane = pane.rsplit('?').next().unwrap_or(pane);
+    match pane.to_ascii_lowercase().as_str() {
+        "privacy_microphone" | "microphone" => "ms-settings:privacy-microphone",
+        "privacy_accessibility" | "accessibility" => "ms-settings:easeofaccess",
+        "privacy_screencapture" | "screencapture" => "ms-settings:privacy",
+        _ => "ms-settings:",
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+#[cfg(target_os = "windows")]
+pub fn open_system_pane(pane: String) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let uri = settings_uri(&pane);
+    let verb: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
+    let file: Vec<u16> = uri.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: null-terminated wide-string pointers; `ShellExecuteW` resolves
+    // ms-settings: URIs to the Settings app.
+    let shown = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // A result greater than 32 means the Settings app opened (or was asked to).
+    if shown as usize > 32 {
+        Ok(())
+    } else {
+        Err(format!("Failed to open {uri}"))
+    }
 }
 
 #[tauri::command]
@@ -1984,6 +2031,11 @@ fn hidden_title_bar(
         .hidden_title(true)
 }
 
+/// Windows and Linux keep the standard title bar. The overlay style is a
+/// macOS idiom (traffic lights floating over a sidebar); on Windows a
+/// resizable document window is supposed to have a real frame with a title
+/// people can read and grab, so the settings and onboarding windows look
+/// right as plain decorated windows.
 #[cfg(not(target_os = "macos"))]
 fn hidden_title_bar(
     builder: WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,

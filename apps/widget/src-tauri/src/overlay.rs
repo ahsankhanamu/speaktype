@@ -250,7 +250,14 @@ fn float_over_everything(window: &tauri::WebviewWindow) {
     });
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Above other apps, never activated, no taskbar button: the Win32 equivalent
+/// of the AppKit behaviour above.
+#[cfg(target_os = "windows")]
+fn float_over_everything(window: &tauri::WebviewWindow) {
+    crate::window::float_window(window);
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn float_over_everything(_window: &tauri::WebviewWindow) {}
 
 /// The draw key went down or up. A stroke in progress ends with the key.
