@@ -727,6 +727,12 @@ mod windows {
                 ShowWindow(hwnd, SW_RESTORE);
             }
 
+            // Try the plain hand-off first: an ALT tap is only needed when
+            // Windows refuses it, and it can flash the menu bar of a classic
+            // Win32 app that happens to be in front.
+            if SetForegroundWindow(hwnd) != 0 && GetForegroundWindow() == hwnd {
+                return true;
+            }
             alt_tap();
 
             let foreground = GetForegroundWindow();
