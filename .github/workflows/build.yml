@@ -62,3 +62,49 @@ jobs:
       # Visual tests compare against baseline screenshots kept on dev machines, not in git.
       - name: Verify (fmt, clippy, tests, type checks)
         run: make ci
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> apps/widget/src-tauri/target
+
+      - name: Fetch whisper.cpp sidecar
+        shell: bash
+        run: ./tools/build/fetch-whisper-windows.sh
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      # tauri::generate_context!() embeds the web UI at compile time, so the
+      # dist has to exist before the test build runs (same as the macOS job).
+      - name: Build frontend
+        run: npm --prefix apps/widget/webui run build
+
+      - name: Run Rust tests
+        run: cargo test --workspace
+
+      - name: Install tauri-cli
+        run: cargo install tauri-cli
+
+      - name: Build NSIS installer
+        working-directory: apps/widget
+        run: cargo tauri build --bundles nsis
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: speaktype-windows-x64
+          path: apps/widget/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
