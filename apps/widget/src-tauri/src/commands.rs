@@ -976,6 +976,8 @@ pub fn open_system_pane(pane: String) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+#[specta::specta]
 #[cfg(not(target_os = "macos"))]
 pub fn open_system_pane(_pane: String) -> Result<(), String> {
     Err("System preferences not supported on this platform".to_string())

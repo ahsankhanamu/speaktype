@@ -659,6 +659,11 @@ fn handle_termination_signals(app: &tauri::AppHandle) {
     });
 }
 
+/// Windows has no termination signals for a GUI app. The server cannot outlive
+/// us there anyway: it runs in a kill-on-close Job Object (see `server.rs`).
+#[cfg(not(unix))]
+fn handle_termination_signals(_app: &tauri::AppHandle) {}
+
 /// The app's handle for the signal thread, the one place without one.
 static MAIN_APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
