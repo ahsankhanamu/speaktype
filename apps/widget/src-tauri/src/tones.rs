@@ -52,6 +52,9 @@ fn generate_tone(tone: &Tone, sample_rate: u32) -> Vec<f32> {
     }
 }
 
+/// Extra time after the last sample is handed over, for the device buffer.
+const DRAIN_MS: u64 = 120;
+
 /// Play a tone asynchronously (non-blocking)
 pub fn play(tone: Tone) {
     std::thread::spawn(move || {
@@ -108,9 +111,17 @@ fn play_blocking(tone: &Tone) -> Result<(), String> {
         .play()
         .map_err(|e| format!("Failed to play stream: {}", e))?;
 
-    // Wait for playback to finish + small buffer for audio device to flush
+    // Keep the stream alive until the callback has handed every sample to the
+    // device, then a little longer for the device buffer to drain. A fixed
+    // sleep of the tone's length was too short on Windows: a WASAPI stream can
+    // take a few hundred ms to start (more on a waking device), and dropping
+    // it first played nothing at all.
     let duration_ms = (total_samples as f64 / sample_rate as f64 * 1000.0) as u64;
-    std::thread::sleep(std::time::Duration::from_millis(duration_ms + 50));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(duration_ms + 1500);
+    while position.load(Ordering::Relaxed) < total_samples && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(DRAIN_MS));
 
     // stream drops here, stopping playback
     Ok(())

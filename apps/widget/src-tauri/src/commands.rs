@@ -404,6 +404,7 @@ pub fn cancel_recording(app: AppHandle, state: State<'_, AppState>) -> Result<()
     };
     let gate = ServerGate { app: &app };
     let mut dictation = controller::Dictation::new(&host, &gate, &PRESSING);
+    log_message("[dictation] Cancel requested by the widget");
     dictation.cancel();
     Ok(())
 }
@@ -416,6 +417,7 @@ pub fn cancel_dictation(app: &AppHandle) {
     let host = DictationHost { app, state: &state };
     let gate = ServerGate { app };
     let mut dictation = controller::Dictation::new(&host, &gate, &PRESSING);
+    log_message("[dictation] Cancel requested by Esc");
     dictation.cancel();
 }
 
