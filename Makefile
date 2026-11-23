@@ -2,7 +2,7 @@
 
 include make/config.mk
 
-.PHONY: dev dev-fast build clean install install-python setup notary-setup server assets help verify ci
+.PHONY: dev dev-fast build build-windows clean install install-python setup notary-setup server assets help verify ci
 
 # ─── App (apps/widget) ───────────────────────────────────────────────────────
 
@@ -18,6 +18,9 @@ dev-fast: ## Run Tauri watch mode (fast rebuilds; Accessibility will NOT work on
 
 build: ## Clean → sidecar → app → sign → DMG → notarize, all in one (output: dist/)
 	./tools/build/log_manager.sh ./tools/build/build.sh
+
+build-windows: ## Cross-build the Windows NSIS installer from Linux/WSL (see tools/build/build-windows.sh)
+	./tools/build/build-windows.sh
 
 # ─── Server (packages/python/server) ─────────────────────────────────────────
 
