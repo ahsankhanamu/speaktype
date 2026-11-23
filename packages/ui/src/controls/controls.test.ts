@@ -19,13 +19,20 @@ const text = (value: string) => createRawSnippet(() => ({ render: () => `<span>$
 afterEach(() => vi.useRealTimers());
 
 describe('formatShortcut', () => {
-  test('orders modifiers ⌃ ⌥ ⇧ ⌘', () => {
-    expect(formatShortcut(['Super', 'Control'])).toEqual(['⌃', '⌘']);
-    expect(formatShortcut(['Shift', 'Super', 'Option', 'k'])).toEqual(['⌥', '⇧', '⌘', 'K']);
+  test('on macOS, orders modifiers ⌃ ⌥ ⇧ ⌘', () => {
+    expect(formatShortcut(['Super', 'Control'], 'macos')).toEqual(['⌃', '⌘']);
+    expect(formatShortcut(['Shift', 'Super', 'Option', 'k'], 'macos')).toEqual(['⌥', '⇧', '⌘', 'K']);
   });
 
-  test('maps Alt to ⌥ and Enter to return', () => {
-    expect(formatShortcut(['Alt', 'Enter'])).toEqual(['⌥', 'return']);
+  test('on macOS, maps Alt to ⌥ and Enter to return', () => {
+    expect(formatShortcut(['Alt', 'Enter'], 'macos')).toEqual(['⌥', 'return']);
+  });
+
+  test('on Windows and Linux, writes the modifiers out in Ctrl Alt Shift Win order', () => {
+    expect(formatShortcut(['Super', 'Control'], 'windows')).toEqual(['Ctrl', 'Win']);
+    expect(formatShortcut(['Shift', 'Super', 'Option', 'k'], 'windows')).toEqual(['Alt', 'Shift', 'Win', 'K']);
+    expect(formatShortcut(['Control', 'Option', 'K'], 'linux')).toEqual(['Ctrl', 'Alt', 'K']);
+    expect(formatShortcut(['Alt', 'F4'], 'windows')).toEqual(['Alt', 'F4']);
   });
 });
 
@@ -73,9 +80,9 @@ describe('Button', () => {
     expect(screen.getByRole('button').classList.contains('is-default')).toBe(false);
   });
 
-  test('shortcut keys render as keycaps', () => {
+  test('shortcut keys render as keycaps (the detected platform — none here — reads them out)', () => {
     const { container } = render(Button, { children: text('Copy'), shortcut: ['Super', 'C'] });
-    expect([...container.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['⌘', 'C']);
+    expect([...container.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['Win', 'C']);
   });
 });
 
@@ -134,12 +141,12 @@ describe('SecureField', () => {
 });
 
 describe('ShortcutField', () => {
-  test('recording captures ⌥⌘K', async () => {
+  test('recording captures a two-modifier shortcut, rendered for the platform', async () => {
     const { component } = render(ShortcutField, { value: [] });
     await fireEvent.click(screen.getByRole('button', { name: 'Record shortcut' }));
     const recorder = screen.getByRole('button', { name: /press a shortcut/i });
     await fireEvent.keyDown(recorder, { key: '˚', code: 'KeyK', altKey: true, metaKey: true });
-    expect([...document.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['⌥', '⌘', 'K']);
+    expect([...document.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['Alt', 'Win', 'K']);
     expect(component).toBeTruthy();
   });
 
@@ -159,7 +166,7 @@ describe('ShortcutField', () => {
     await fireEvent.keyUp(window, { key: 'Meta', code: 'MetaLeft', ctrlKey: true });
     expect(screen.getByRole('button', { name: /press a shortcut/i })).toBeTruthy();
     await fireEvent.keyUp(window, { key: 'Control', code: 'ControlLeft' });
-    expect([...document.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['⌃', '⌘']);
+    expect([...document.querySelectorAll('kbd')].map((k) => k.textContent)).toEqual(['Ctrl', 'Win']);
     expect(component).toBeTruthy();
   });
 

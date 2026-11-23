@@ -1,7 +1,7 @@
 export { default as Button } from './controls/Button.svelte';
 export { default as IconButton } from './controls/IconButton.svelte';
 export { default as Keycap } from './controls/Keycap.svelte';
-export { formatShortcut } from './controls/shortcut';
+export { formatShortcut, detectPlatform, type ShortcutPlatform } from './controls/shortcut';
 export { default as Switch } from './controls/Switch.svelte';
 export { default as Checkbox } from './controls/Checkbox.svelte';
 export { default as Segmented } from './controls/Segmented.svelte';
