@@ -8,6 +8,14 @@ pub struct WindowInfo {
     #[cfg(target_os = "macos")]
     pub bundle_id: Option<String>,
     pub pid: Option<u32>,
+    /// The window's caption at capture time, used to pick the same window out
+    /// of its process's windows when the remembered handle is gone.
+    #[cfg(target_os = "windows")]
+    pub title: Option<String>,
+    /// The HWND of the window that had focus. Stored as an integer so
+    /// `WindowInfo` stays `Send` and portable across the paste thread.
+    #[cfg(target_os = "windows")]
+    pub hwnd: Option<isize>,
 }
 
 const TERMINAL_NAMES: &[&str] = &[
@@ -60,7 +68,11 @@ pub fn get_frontmost_window() -> Option<WindowInfo> {
             pid: Some(pid as u32),
         })
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        windows::frontmost_window()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         None
     }
@@ -85,6 +97,15 @@ fn run_osascript(script: &str) -> bool {
 /// and the poll makes the following synthetic keystroke deterministic instead
 /// of racing a fixed 50 ms sleep.
 pub fn focus_window(window: &WindowInfo) -> bool {
+    #[cfg(target_os = "windows")]
+    if window.pid.is_some() && windows::activate(window) {
+        log_message(&format!(
+            "[window] Focus {:?}: ok (window {:?})",
+            window.name, window.title
+        ));
+        return true;
+    }
+
     if let Some(pid) = window.pid {
         if activate_by_pid(pid) {
             log_message(&format!(
@@ -134,7 +155,12 @@ fn activate_by_pid(pid: u32) -> bool {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+fn activate_by_pid(pid: u32) -> bool {
+    windows::activate_pid(pid)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn activate_by_pid(_pid: u32) -> bool {
     false
 }
@@ -170,7 +196,15 @@ fn focus_by_name(window: &WindowInfo) -> bool {
     false
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+fn focus_by_name(window: &WindowInfo) -> bool {
+    // Windows has no LaunchServices equivalent: the process image name is the
+    // app's identity, so re-run the same HWND/pid walk the captured handle
+    // already takes.
+    windows::activate(window)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn focus_by_name(_window: &WindowInfo) -> bool {
     false
 }
@@ -234,7 +268,12 @@ fn simulate_paste() -> bool {
     true
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+fn simulate_paste() -> bool {
+    windows::simulate_paste()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn simulate_paste() -> bool {
     false
 }
@@ -293,7 +332,12 @@ fn simulate_keypress(key_name: &str) -> bool {
     true
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+fn simulate_keypress(key_name: &str) -> bool {
+    windows::simulate_keypress(key_name)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn simulate_keypress(_key_name: &str) -> bool {
     false
 }
@@ -323,7 +367,12 @@ pub fn type_test_text(text: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub fn type_test_text(text: &str) -> Result<(), String> {
+    windows::type_text(text)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn type_test_text(_text: &str) -> Result<(), String> {
     Err("Test typing is available on macOS only.".to_string())
 }
@@ -462,6 +511,348 @@ pub fn paste_text(
     Delivery::Pasted
 }
 
+/// Map the post-paste key names the macOS build understands to Win32 virtual
+/// key codes. Kept platform-independent so the mapping is unit-tested here on
+/// every host, not only on a Windows machine.
+#[cfg(any(target_os = "windows", test))]
+fn vk_for_key(key_name: &str) -> Option<u16> {
+    let key = key_name.to_ascii_lowercase();
+    Some(match key.as_str() {
+        "enter" | "return" => 0x0D,
+        "tab" => 0x09,
+        "space" => 0x20,
+        "escape" | "esc" => 0x1B,
+        "backspace" => 0x08,
+        "delete" => 0x2E,
+        "up" => 0x26,
+        "down" => 0x28,
+        "left" => 0x25,
+        "right" => 0x27,
+        _ => return None,
+    })
+}
+
+#[cfg(target_os = "windows")]
+mod windows {
+    use super::WindowInfo;
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, TRUE};
+    use windows_sys::Win32::System::Threading::{
+        AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
+        PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+        KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindow, GetWindowTextLengthW,
+        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+        SetForegroundWindow, ShowWindow, GW_OWNER, SW_RESTORE, WNDENUMPROC,
+    };
+
+    /// Build one keyboard `INPUT` for a virtual key or a Unicode code unit.
+    fn key_input(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: scan,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
+
+    fn send(inputs: &[INPUT]) -> bool {
+        let sent = unsafe {
+            SendInput(
+                inputs.len() as u32,
+                inputs.as_ptr(),
+                std::mem::size_of::<INPUT>() as i32,
+            )
+        };
+        sent as usize == inputs.len()
+    }
+
+    fn title_of(hwnd: HWND) -> String {
+        unsafe {
+            let len = GetWindowTextLengthW(hwnd);
+            if len <= 0 {
+                return String::new();
+            }
+            let mut buf = vec![0u16; len as usize + 1];
+            let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            String::from_utf16_lossy(&buf[..n.max(0) as usize])
+        }
+    }
+
+    /// The executable's file stem ("chrome", "WindowsTerminal"), which is the
+    /// Windows stand-in for macOS's localized app name.
+    fn process_name(pid: u32) -> Option<String> {
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return None;
+            }
+            let mut buf = vec![0u16; 1024];
+            let mut len = buf.len() as u32;
+            let ok =
+                QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
+            CloseHandle(handle);
+            if ok == 0 || len == 0 {
+                return None;
+            }
+            let path = OsString::from_wide(&buf[..len as usize]);
+            std::path::Path::new(&path)
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        }
+    }
+
+    pub fn frontmost_window() -> Option<WindowInfo> {
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd.is_null() {
+                return None;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == 0 || pid == std::process::id() {
+                return None;
+            }
+            let title = title_of(hwnd);
+            let name = process_name(pid)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| title.clone());
+            Some(WindowInfo {
+                name,
+                pid: Some(pid),
+                title: Some(title),
+                hwnd: Some(hwnd as isize),
+            })
+        }
+    }
+
+    struct WindowSearch {
+        pid: u32,
+        title: Option<String>,
+        first: isize,
+        titled: isize,
+    }
+
+    unsafe extern "system" fn find_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
+        let search = unsafe { &mut *(lparam as *mut WindowSearch) };
+        if unsafe { IsWindowVisible(hwnd) } == 0 {
+            return TRUE;
+        }
+        if !unsafe { GetWindow(hwnd, GW_OWNER) }.is_null() {
+            return TRUE;
+        }
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid != search.pid {
+            return TRUE;
+        }
+        if search.first == 0 {
+            search.first = hwnd as isize;
+        }
+        if let Some(title) = search.title.as_deref().filter(|t| !t.is_empty()) {
+            if title_of(hwnd) == title {
+                search.titled = hwnd as isize;
+                return 0;
+            }
+        }
+        TRUE
+    }
+
+    /// The captured HWND when it still exists in that process, else the same
+    /// window by caption, else the process's first visible top-level window.
+    fn find_window(
+        pid: u32,
+        title: Option<&str>,
+        hwnd: Option<isize>,
+    ) -> Option<HWND> {
+        unsafe {
+            if let Some(raw) = hwnd.filter(|h| *h != 0) {
+                let candidate = raw as HWND;
+                let mut wpid = 0u32;
+                GetWindowThreadProcessId(candidate, &mut wpid);
+                if IsWindow(candidate) != 0 && IsWindowVisible(candidate) != 0 && wpid == pid {
+                    return Some(candidate);
+                }
+            }
+            let mut search = WindowSearch {
+                pid,
+                title: title.map(str::to_owned),
+                first: 0,
+                titled: 0,
+            };
+            let callback: WNDENUMPROC = Some(find_proc);
+            EnumWindows(callback, &mut search as *mut _ as LPARAM);
+            let found = if search.titled != 0 {
+                search.titled
+            } else {
+                search.first
+            };
+            if found == 0 {
+                None
+            } else {
+                Some(found as HWND)
+            }
+        }
+    }
+
+    /// A bare ALT tap makes Windows treat SpeakType as the app the user was
+    /// last typing into, which lifts the `SetForegroundWindow` restriction.
+    fn alt_tap() {
+        let inputs = [
+            key_input(VK_MENU, 0, 0),
+            key_input(VK_MENU, 0, KEYEVENTF_KEYUP),
+        ];
+        send(&inputs);
+    }
+
+    fn raise(hwnd: HWND) -> bool {
+        unsafe {
+            if GetForegroundWindow() == hwnd {
+                return true;
+            }
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+
+            alt_tap();
+
+            let foreground = GetForegroundWindow();
+            let foreground_thread = if foreground.is_null() {
+                0
+            } else {
+                GetWindowThreadProcessId(foreground, std::ptr::null_mut())
+            };
+            let target_thread = GetWindowThreadProcessId(hwnd, std::ptr::null_mut());
+            let current = GetCurrentThreadId();
+
+            let attached_foreground = foreground_thread != 0
+                && foreground_thread != current
+                && AttachThreadInput(current, foreground_thread, TRUE) != 0;
+            let attached_target = target_thread != 0
+                && target_thread != current
+                && target_thread != foreground_thread
+                && AttachThreadInput(current, target_thread, TRUE) != 0;
+
+            SetForegroundWindow(hwnd);
+            BringWindowToTop(hwnd);
+
+            if attached_target {
+                AttachThreadInput(current, target_thread, 0);
+            }
+            if attached_foreground {
+                AttachThreadInput(current, foreground_thread, 0);
+            }
+
+            let deadline = Instant::now() + Duration::from_millis(600);
+            loop {
+                if GetForegroundWindow() == hwnd {
+                    return true;
+                }
+                if Instant::now() >= deadline {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    pub fn activate(window: &WindowInfo) -> bool {
+        let Some(pid) = window.pid else {
+            return false;
+        };
+        find_window(pid, window.title.as_deref(), window.hwnd).is_some_and(raise)
+    }
+
+    pub fn activate_pid(pid: u32) -> bool {
+        find_window(pid, None, None).is_some_and(raise)
+    }
+
+    /// Key-ups for the modifiers the user may still be physically holding from
+    /// the dictation hotkey. Left down, they would turn ⌃V into e.g. Win+Ctrl+V
+    /// and the paste would never land.
+    fn release_held_modifiers() {
+        let held: Vec<u16> = [VK_LWIN, VK_RWIN, VK_MENU, VK_CONTROL, VK_SHIFT]
+            .into_iter()
+            .filter(|vk| unsafe { GetAsyncKeyState(*vk as i32) } < 0)
+            .collect();
+        if held.is_empty() {
+            return;
+        }
+        if held.iter().any(|vk| *vk == VK_LWIN || *vk == VK_RWIN) {
+            // Windows opens the Start menu on a bare Win key-up. A keystroke
+            // in between (Shift, which does nothing alone) cancels that.
+            send(&[
+                key_input(VK_SHIFT, 0, 0),
+                key_input(VK_SHIFT, 0, KEYEVENTF_KEYUP),
+            ]);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let ups: Vec<INPUT> = held
+            .iter()
+            .map(|vk| key_input(*vk, 0, KEYEVENTF_KEYUP))
+            .collect();
+        send(&ups);
+        std::thread::sleep(Duration::from_millis(15));
+    }
+
+    pub fn simulate_paste() -> bool {
+        release_held_modifiers();
+        let inputs = [
+            key_input(VK_CONTROL, 0, 0),
+            key_input(VK_V, 0, 0),
+            key_input(VK_V, 0, KEYEVENTF_KEYUP),
+            key_input(VK_CONTROL, 0, KEYEVENTF_KEYUP),
+        ];
+        if !send(&inputs) {
+            crate::logging::log_message("[paste] Failed to send the paste keystroke");
+            return false;
+        }
+        true
+    }
+
+    pub fn type_text(text: &str) -> Result<(), String> {
+        for unit in text.encode_utf16() {
+            let inputs = [
+                key_input(0, unit, KEYEVENTF_UNICODE),
+                key_input(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
+            ];
+            if !send(&inputs) {
+                return Err("Couldn't type.".to_string());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn simulate_keypress(key_name: &str) -> bool {
+        let mut chars = key_name.chars();
+        if let (Some(ch), None) = (chars.next(), chars.next()) {
+            return type_text(&ch.to_string()).is_ok();
+        }
+        let Some(vk) = super::vk_for_key(key_name) else {
+            crate::logging::log_message(&format!("[post-paste] Unsupported key '{}'", key_name));
+            return false;
+        };
+        if !send(&[key_input(vk, 0, 0)]) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(12));
+        send(&[key_input(vk, 0, KEYEVENTF_KEYUP)])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,5 +862,23 @@ mod tests {
         assert_eq!(TEST_TYPING_TEXT, "SpeakType test");
         assert!(TEST_TYPING_TEXT.is_ascii());
         assert!(!TEST_TYPING_TEXT.contains('\n'));
+    }
+
+    #[test]
+    fn post_paste_key_names_map_to_virtual_keys() {
+        assert_eq!(vk_for_key("enter"), Some(0x0D));
+        assert_eq!(vk_for_key("Return"), Some(0x0D));
+        assert_eq!(vk_for_key("tab"), Some(0x09));
+        assert_eq!(vk_for_key("space"), Some(0x20));
+        assert_eq!(vk_for_key("escape"), Some(0x1B));
+        assert_eq!(vk_for_key("esc"), Some(0x1B));
+        assert_eq!(vk_for_key("backspace"), Some(0x08));
+        assert_eq!(vk_for_key("delete"), Some(0x2E));
+        assert_eq!(vk_for_key("up"), Some(0x26));
+        assert_eq!(vk_for_key("down"), Some(0x28));
+        assert_eq!(vk_for_key("left"), Some(0x25));
+        assert_eq!(vk_for_key("right"), Some(0x27));
+        assert_eq!(vk_for_key("f5"), None);
+        assert_eq!(vk_for_key(""), None);
     }
 }

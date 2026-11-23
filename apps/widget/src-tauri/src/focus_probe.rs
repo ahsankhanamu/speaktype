@@ -192,9 +192,80 @@ pub fn probe(pid: u32) -> Focus {
     )
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub fn probe(pid: u32) -> Focus {
+    windows::probe(pid)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn probe(_pid: u32) -> Focus {
     Focus::Unknown
+}
+
+/// Whether a Win32 window class belongs to a text editor control. `Edit` is the
+/// classic control; RichEdit covers Notepad, WordPad and many toolkits;
+/// Scintilla is used by Notepad++ and friends.
+#[cfg(any(target_os = "windows", test))]
+fn class_is_text_editor(class: &str) -> bool {
+    let class = class.to_ascii_lowercase();
+    class.starts_with("edit") || class.contains("richedit") || class.starts_with("scintilla")
+}
+
+#[cfg(target_os = "windows")]
+mod windows {
+    use super::{class_is_text_editor, Focus};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
+        GUITHREADINFO,
+    };
+
+    /// What holds keyboard focus in `pid`, as far as caret/control class can
+    /// tell. Windows exposes no cheap, COM-free access to the focused element
+    /// beyond this, so anything unclear is `Unknown` and its paste still goes
+    /// ahead.
+    pub fn probe(pid: u32) -> Focus {
+        unsafe {
+            // paste_text focuses the target first, so the foreground window is
+            // the app (and thread) of interest.
+            let hwnd = GetForegroundWindow();
+            if hwnd.is_null() {
+                return Focus::Unknown;
+            }
+            let mut window_pid = 0u32;
+            let thread = GetWindowThreadProcessId(hwnd, &mut window_pid);
+            if thread == 0 || window_pid != pid {
+                return Focus::Unknown;
+            }
+
+            let mut info = GUITHREADINFO {
+                cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            if GetGUIThreadInfo(thread, &mut info) == 0 {
+                return Focus::Unknown;
+            }
+            // A live caret is the strongest signal there is: only editable
+            // controls and custom text views own one.
+            if !info.hwndCaret.is_null() {
+                return Focus::Editable { chars: None };
+            }
+            if info.hwndFocus.is_null() {
+                return Focus::Unknown;
+            }
+
+            let mut buf = [0u16; 256];
+            let len = GetClassNameW(info.hwndFocus, buf.as_mut_ptr(), buf.len() as i32);
+            if len <= 0 {
+                return Focus::Unknown;
+            }
+            let class = String::from_utf16_lossy(&buf[..len as usize]);
+            if class_is_text_editor(&class) {
+                Focus::Editable { chars: None }
+            } else {
+                Focus::Unknown
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -249,5 +320,17 @@ mod tests {
         assert_eq!(landed(at(10), at(10)), Some(false));
         assert_eq!(landed(Focus::Unknown, at(10)), None);
         assert_eq!(landed(Focus::Editable { chars: None }, at(10)), None);
+    }
+
+    #[test]
+    fn edit_and_richedit_classes_are_text_fields() {
+        assert!(class_is_text_editor("Edit"));
+        assert!(class_is_text_editor("EditControl"));
+        assert!(class_is_text_editor("RichEdit20W"));
+        assert!(class_is_text_editor("RichEditD2DPT"));
+        assert!(class_is_text_editor("Scintilla"));
+        assert!(!class_is_text_editor("Button"));
+        assert!(!class_is_text_editor("Chrome_RenderWidgetHostHWND"));
+        assert!(!class_is_text_editor(""));
     }
 }
