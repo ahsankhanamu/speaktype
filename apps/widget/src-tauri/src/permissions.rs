@@ -261,52 +261,125 @@ pub use macos::{
     screen_recording_granted,
 };
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn check_accessibility(_prompt: bool) -> bool {
     true
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn accessibility_exe_path() -> String {
     String::new()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn is_dev_binary() -> bool {
     false
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn is_bundled() -> bool {
     true
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn responsible_app_path() -> Option<String> {
     None
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn responsible_app_name() -> Option<String> {
     None
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn check_microphone() -> bool {
     true
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn request_microphone() -> bool {
     true
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn screen_recording_granted() -> bool {
     false
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn request_screen_recording() -> bool {
     false
 }
+
+/// Windows answers for its own permissions: there is no Accessibility-style
+/// grant to check or show, and microphone consent is asked by Windows itself
+/// the first time the app opens the device — SpeakType must not block on it
+/// or second-guess it.
+#[cfg(target_os = "windows")]
+mod windows {
+    fn current_exe_path() -> String {
+        std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "(unknown)".into())
+    }
+
+    /// Windows has no Accessibility (input-monitoring) permission: keyboard and
+    /// mouse hooks and focus rules are the app's own doing, so there is
+    /// nothing to grant and every check passes.
+    pub fn check_accessibility(_prompt: bool) -> bool {
+        true
+    }
+
+    /// The binary the Settings pages would talk about, if they ever need to.
+    pub fn accessibility_exe_path() -> String {
+        current_exe_path()
+    }
+
+    /// True when running a cargo/tauri debug build (not an installed app).
+    pub fn is_dev_binary() -> bool {
+        let exe = current_exe_path();
+        exe.contains("\\target\\debug\\") || exe.contains("/target/debug/")
+    }
+
+    /// Windows has no TCC-style "responsible process": an app always answers
+    /// for its own permissions, so this is always true.
+    pub fn is_bundled() -> bool {
+        true
+    }
+
+    pub fn responsible_app_path() -> Option<String> {
+        None
+    }
+
+    pub fn responsible_app_name() -> Option<String> {
+        None
+    }
+
+    /// Microphone consent is Windows's own prompt on first use; the app must
+    /// never block on it, so the check passes and the mic is simply opened.
+    pub fn check_microphone() -> bool {
+        true
+    }
+
+    /// Windows asks for consent itself when the device is first opened.
+    pub fn request_microphone() -> bool {
+        true
+    }
+
+    /// Screen capture is not implemented on Windows yet (no screenshot
+    /// picker, no per-app permission to report), so no grant is claimed.
+    pub fn screen_recording_granted() -> bool {
+        false
+    }
+
+    pub fn request_screen_recording() -> bool {
+        false
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub use windows::{
+    accessibility_exe_path, check_accessibility, check_microphone, is_bundled, is_dev_binary,
+    request_microphone, request_screen_recording, responsible_app_name, responsible_app_path,
+    screen_recording_granted,
+};
