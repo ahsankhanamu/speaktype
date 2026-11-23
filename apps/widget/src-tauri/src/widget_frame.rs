@@ -270,11 +270,23 @@ pub fn layout_widget(
     if layout.primary_height == 0.0 || !same_rect(current, frame) {
         layout.primary_height = primary_height(&window).unwrap_or(layout.primary_height);
     }
-    if !same_rect(current, frame) {
-        set_frame(&window, frame).map_err(fail)?;
-    }
+    let previous = (layout.frame, layout.home_offset);
     layout.frame = Some(frame);
     layout.home_offset = Some((home.0 - frame.x, home.1 - frame.y));
+    // The lock is released before the window moves. On Windows the move
+    // delivers WindowEvent::Moved synchronously, inside set_position, and its
+    // handler (`on_moved`) takes LAYOUT on this same thread: holding it here
+    // deadlocked the app. The new frame and offset are already stored, so that
+    // handler saves the right home.
+    drop(layout);
+    if !same_rect(current, frame) {
+        if let Err(e) = set_frame(&window, frame) {
+            if let Ok(mut layout) = LAYOUT.lock() {
+                (layout.frame, layout.home_offset) = previous;
+            }
+            return Err(fail(e));
+        }
+    }
     Ok(place_pill(home, size, area, inset).offset(-frame.x, -frame.y))
 }
 
@@ -331,12 +343,10 @@ fn update_pass_through(window: &WebviewWindow) {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
         use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
-        let Ok(mut layout) = LAYOUT.lock() else {
-            return;
-        };
-        let Some(frame) = layout.frame else {
-            return;
-        };
+        // Both reads happen before LAYOUT is taken. Off the main thread,
+        // `scale_factor()` is a blocking round-trip to the main thread, and
+        // the main thread takes LAYOUT itself (`move_square_to`, `home_offset`):
+        // asking it while holding the lock deadlocked the app at startup.
         let Ok(scale) = window.scale_factor() else {
             return;
         };
@@ -345,6 +355,12 @@ fn update_pass_through(window: &WebviewWindow) {
         if unsafe { GetCursorPos(&mut point) } == 0 {
             return;
         }
+        let Ok(mut layout) = LAYOUT.lock() else {
+            return;
+        };
+        let Some(frame) = layout.frame else {
+            return;
+        };
         let local = (
             point.x as f64 / scale - frame.x,
             point.y as f64 / scale - frame.y,

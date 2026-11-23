@@ -119,6 +119,9 @@ pub(crate) fn float_window(window: &WebviewWindow) {
     let _ = window.set_focusable(false);
     let _ = window.set_always_on_top(true);
     let _ = window.set_skip_taskbar(true);
+    // Undecorated windows get a DWM shadow and 1px frame on Windows, which
+    // outlines the whole transparent stage around the bubble. macOS draws none.
+    let _ = window.set_shadow(false);
 }
 
 /// Place the widget at `corner` and return the position, for the caller to
