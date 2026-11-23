@@ -184,6 +184,8 @@ pub fn start_server(app: &AppHandle, model: &str) -> Option<ServerInfo> {
                 model
             ));
             let pid = child.pid();
+            #[cfg(windows)]
+            win::contain(pid);
             if let Some(start_time) = process_spawned(pid) {
                 write_pidfile(&PidRecord { pid, start_time });
             }
@@ -409,12 +411,18 @@ enum Reap {
 /// Tauri puts sidecars next to the app executable (`Contents/MacOS/`), not in
 /// `Contents/Resources/`.
 fn sidecar_beside(exe: &std::path::Path) -> std::path::PathBuf {
-    exe.with_file_name("whisper-server")
+    exe.with_file_name(SERVER_FILE_NAME)
 }
+
+#[cfg(not(windows))]
+const SERVER_FILE_NAME: &str = "whisper-server";
+#[cfg(windows)]
+const SERVER_FILE_NAME: &str = "whisper-server.exe";
 
 /// `sh -c '<watcher>' <server> <app pid> <server argv…>`. Validated as a shell
 /// script before it was written here; the tests run the same text with a fake
 /// server and a fake app so the loop is proven, not just composed.
+#[cfg(not(windows))]
 fn watch_command(server: &std::path::Path, owner: u32, args: &[String]) -> (String, Vec<String>) {
     let mut argv = vec![
         "-c".to_string(),
@@ -426,6 +434,14 @@ fn watch_command(server: &std::path::Path, owner: u32, args: &[String]) -> (Stri
     ("/bin/sh".to_string(), argv)
 }
 
+/// Windows needs no watcher: the server runs directly, and `contain` puts it in
+/// a kill-on-close Job Object, so the OS ends it the moment the app goes away
+/// (crash and force-quit included).
+#[cfg(windows)]
+fn watch_command(server: &std::path::Path, _owner: u32, args: &[String]) -> (String, Vec<String>) {
+    (server.to_string_lossy().into_owned(), args.to_vec())
+}
+
 /// The watcher, as `sh`: `$0` is the server binary (found through the bundle's
 /// `MacOS` directory, which is not on PATH), `$1` the app's pid, then the
 /// server's own arguments.
@@ -435,6 +451,7 @@ fn watch_command(server: &std::path::Path, owner: u32, args: &[String]) -> (Stri
 /// fd 9 after two seconds, so a crash or force-quit surfaces as a closed pipe
 /// at once. The loop then kills the server within a second instead of leaving
 /// it for an hour-long transcription to finish.
+#[cfg(not(windows))]
 fn watcher_script() -> String {
     r#"export PATH="$(dirname "$0"):$PATH"
 running() { pid=$(ps -o pid= -p "$1" 2>/dev/null) || return 1
@@ -509,11 +526,21 @@ fn remove_pidfile() {
 /// `.app/Contents/MacOS/` directory that contains the bundled binary, so the
 /// path ends in `MacOS/whisper-server` there and in `binaries/whisper-server`
 /// in a raw build.
+#[cfg(not(windows))]
 fn is_whisper_server(exe: &str) -> bool {
     let name = std::path::Path::new(exe).file_name();
     name.is_some_and(|name| {
         name == "whisper-server" && exe.ends_with(&format!("MacOS/{}", name.to_string_lossy()))
     })
+}
+
+/// On Windows the bundle installs the sidecar beside `speaktype.exe`, so the
+/// image name is the only stable part of the path.
+#[cfg(windows)]
+fn is_whisper_server(exe: &str) -> bool {
+    exe.rsplit(['\\', '/'])
+        .next()
+        .is_some_and(|name| name.eq_ignore_ascii_case(SERVER_FILE_NAME))
 }
 
 fn reap_decision(recorded_pid: Option<u32>, process: Option<Process>, record: &PidRecord) -> Reap {
@@ -546,13 +573,13 @@ fn reap_orphan() {
         "[server] Reaping whisper-server (pid {}) left behind by an earlier launch",
         record.pid
     ));
-    unsafe { libc::kill(record.pid as i32, libc::SIGTERM) };
+    terminate(record.pid);
     let deadline = Instant::now() + Duration::from_secs(2);
     while running_process(record.pid).is_some() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
     if running_process(record.pid).is_some() {
-        unsafe { libc::kill(record.pid as i32, libc::SIGKILL) };
+        force_kill(record.pid);
     }
     remove_pidfile_at(&path);
 }
@@ -573,17 +600,19 @@ fn child_pids(parent: u32) -> Vec<u32> {
         .collect()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn child_pids(_parent: u32) -> Vec<u32> {
     Vec::new()
 }
 
 /// How long the server gets to exit on SIGTERM before it is killed.
+#[cfg(not(windows))]
 const STOP_GRACE: Duration = Duration::from_secs(2);
 
 /// Stop the watcher and the server it runs. SIGTERM lets the watcher's trap stop
 /// the server; SIGKILL would skip the trap and leave the server running with no
 /// parent, so the server is waited for and killed directly if it lingers.
+#[cfg(not(windows))]
 fn stop_watched(watcher: u32) {
     let servers = child_pids(watcher);
     unsafe { libc::kill(watcher as i32, libc::SIGTERM) };
@@ -600,8 +629,36 @@ fn stop_watched(watcher: u32) {
     }
 }
 
+/// Windows runs the server without a watcher, so the pid is the server's own.
+/// There is no SIGTERM to offer: whisper-server keeps no state worth flushing.
+#[cfg(windows)]
+fn stop_watched(server: u32) {
+    force_kill(server);
+}
+
+#[cfg(not(windows))]
+fn terminate(pid: u32) {
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+}
+
+#[cfg(not(windows))]
+fn force_kill(pid: u32) {
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+}
+
+#[cfg(windows)]
+fn terminate(pid: u32) {
+    force_kill(pid);
+}
+
+#[cfg(windows)]
+fn force_kill(pid: u32) {
+    win::terminate(pid);
+}
+
 /// When a live process started (seconds since the epoch), or `None` when no
 /// such process exists. The start time tells a reused pid from the original.
+#[cfg(not(windows))]
 fn process_spawned(pid: u32) -> Option<u64> {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
@@ -617,6 +674,21 @@ fn process_spawned(pid: u32) -> Option<u64> {
     (read == size).then_some(info.pbi_start_tvsec)
 }
 
+#[cfg(windows)]
+fn process_spawned(pid: u32) -> Option<u64> {
+    win::start_time(pid)
+}
+
+#[cfg(windows)]
+fn running_process(pid: u32) -> Option<Process> {
+    let start_time = process_spawned(pid)?;
+    Some(Process {
+        exe: win::image_path(pid)?,
+        start_time,
+    })
+}
+
+#[cfg(not(windows))]
 fn running_process(pid: u32) -> Option<Process> {
     let start_time = process_spawned(pid)?;
     let mut buffer = [0u8; 4096];
@@ -646,6 +718,135 @@ pub fn stop_server() {
     }
     if let Ok(mut port) = SERVER_PORT.lock() {
         *port = None;
+    }
+}
+
+/// The Win32 half of the lifecycle: a kill-on-close Job Object stands in for the
+/// macOS watcher, and process queries stand in for `proc_pidinfo`.
+#[cfg(windows)]
+mod win {
+    use crate::logging;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, STILL_ACTIVE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
+        TerminateProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+    };
+
+    /// FILETIME counts 100 ns ticks since 1601; the pidfile stores Unix seconds.
+    const TICKS_PER_SECOND: u64 = 10_000_000;
+    const EPOCH_DIFFERENCE_SECONDS: u64 = 11_644_473_600;
+
+    /// One handle for the app's lifetime and never closed by us: when the app
+    /// exits, however it exits, the kernel closes it and ends every process in
+    /// the job.
+    fn job() -> Option<HANDLE> {
+        static JOB: OnceLock<Option<usize>> = OnceLock::new();
+        let handle = JOB.get_or_init(|| unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                logging::log_message("[server] CreateJobObjectW failed");
+                return None;
+            }
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                logging::log_message("[server] SetInformationJobObject failed");
+                CloseHandle(job);
+                return None;
+            }
+            Some(job as usize)
+        });
+        handle.map(|h| h as HANDLE)
+    }
+
+    /// Tie the server's life to ours.
+    pub fn contain(pid: u32) {
+        let Some(job) = job() else {
+            return;
+        };
+        unsafe {
+            let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+            if process.is_null() {
+                logging::log_message(&format!("[server] Could not open server {pid} for its job"));
+                return;
+            }
+            if AssignProcessToJobObject(job, process) == 0 {
+                logging::log_message(&format!(
+                    "[server] Could not put server {pid} in the app's job; it may outlive a crash"
+                ));
+            }
+            CloseHandle(process);
+        }
+    }
+
+    pub fn terminate(pid: u32) {
+        unsafe {
+            let process = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if !process.is_null() {
+                TerminateProcess(process, 1);
+                CloseHandle(process);
+            }
+        }
+    }
+
+    /// Run `f` with a query handle on a process that is still running.
+    fn with_live<T>(pid: u32, f: impl FnOnce(HANDLE) -> Option<T>) -> Option<T> {
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return None;
+            }
+            let mut code = 0u32;
+            let alive = GetExitCodeProcess(process, &mut code) != 0 && code == STILL_ACTIVE as u32;
+            let out = if alive { f(process) } else { None };
+            CloseHandle(process);
+            out
+        }
+    }
+
+    pub fn start_time(pid: u32) -> Option<u64> {
+        with_live(pid, |process| unsafe {
+            let zero = FILETIME {
+                dwLowDateTime: 0,
+                dwHighDateTime: 0,
+            };
+            let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+            if GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) == 0 {
+                return None;
+            }
+            Some(filetime_to_unix_seconds(created))
+        })
+    }
+
+    pub fn image_path(pid: u32) -> Option<String> {
+        with_live(pid, |process| unsafe {
+            let mut buffer = [0u16; 1024];
+            let mut len = buffer.len() as u32;
+            if QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut len)
+                == 0
+            {
+                return None;
+            }
+            Some(String::from_utf16_lossy(&buffer[..len as usize]))
+        })
+    }
+
+    pub(super) fn filetime_to_unix_seconds(time: FILETIME) -> u64 {
+        let ticks = ((time.dwHighDateTime as u64) << 32) | time.dwLowDateTime as u64;
+        (ticks / TICKS_PER_SECOND).saturating_sub(EPOCH_DIFFERENCE_SECONDS)
     }
 }
 
@@ -723,12 +924,17 @@ mod tests {
         }
     }
 
+    #[cfg(not(windows))]
     const WHISPER_SERVER: &str = "/Applications/SpeakType.app/Contents/MacOS/whisper-server";
+    #[cfg(windows)]
+    const WHISPER_SERVER: &str = r"C:\Program Files\SpeakType\whisper-server.exe";
 
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     /// The watcher runs `whisper-server` from the directory it was given, with
     /// the server's own arguments, and reports its output.
+    #[cfg(unix)]
     fn run_watcher(server: &std::path::Path, owner: u32) -> std::process::Output {
         let (program, argv) = watch_command(server, owner, &["-m".to_string(), "ggml".to_string()]);
         std::process::Command::new(program)
@@ -741,6 +947,7 @@ mod tests {
     /// other test threads fork, a just-written file can still be open for
     /// writing in a child and exec fails with "text file busy"; one successful
     /// probe run means no such writer is left.
+    #[cfg(unix)]
     fn ready_script(path: &std::path::Path, body: &str) {
         std::fs::write(
             path,
@@ -761,6 +968,7 @@ mod tests {
         panic!("the fake server never became runnable");
     }
 
+    #[cfg(unix)]
     fn fake_server(name: &str, body: &str) -> std::path::PathBuf {
         let dir =
             std::env::temp_dir().join(format!("speaktype-watch-{}-{}", std::process::id(), name));
@@ -769,6 +977,7 @@ mod tests {
         dir
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_watcher_runs_the_server_with_its_arguments_and_a_closed_pipe() {
         let server = fake_server(
@@ -784,6 +993,7 @@ mod tests {
         assert!(output.status.success());
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_watcher_stops_the_server_when_the_app_dies() {
         let dir = fake_server("orphan", "sleep 30");
@@ -816,6 +1026,7 @@ mod tests {
     }
 
     /// Quitting stops the server itself, not just the watcher shell around it.
+    #[cfg(unix)]
     #[test]
     fn stopping_the_watcher_stops_the_server_it_runs() {
         let dir = fake_server("stop", "sleep 30");
@@ -927,6 +1138,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn the_sidecar_is_found_next_to_the_app_executable() {
         let exe = std::path::Path::new("/Applications/SpeakType.app/Contents/MacOS/speaktype");
@@ -934,5 +1146,42 @@ mod tests {
             sidecar_beside(exe),
             std::path::Path::new("/Applications/SpeakType.app/Contents/MacOS/whisper-server")
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_sidecar_is_the_exe_beside_the_app() {
+        let exe = std::path::Path::new(r"C:\Program Files\SpeakType\speaktype.exe");
+        assert_eq!(
+            sidecar_beside(exe),
+            std::path::Path::new(r"C:\Program Files\SpeakType\whisper-server.exe")
+        );
+        assert!(is_whisper_server(r"C:\Program Files\SpeakType\WHISPER-SERVER.EXE"));
+        assert!(!is_whisper_server(r"C:\Windows\System32\notepad.exe"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn filetime_converts_to_unix_seconds() {
+        // 2025-01-01T00:00:00Z: 133_801_632_000_000_000 ticks since 1601.
+        let ticks: u64 = 133_801_632_000_000_000;
+        let time = windows_sys::Win32::Foundation::FILETIME {
+            dwLowDateTime: ticks as u32,
+            dwHighDateTime: (ticks >> 32) as u32,
+        };
+        assert_eq!(win::filetime_to_unix_seconds(time), 1_735_689_600);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_running_process_is_seen_alive_until_it_exits() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "ping -n 6 127.0.0.1 >NUL"])
+            .spawn()
+            .unwrap();
+        assert!(process_spawned(child.id()).is_some(), "a live child must be seen");
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(process_spawned(child.id()).is_none(), "a reaped child is gone");
     }
 }
