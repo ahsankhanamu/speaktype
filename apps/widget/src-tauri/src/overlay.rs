@@ -251,12 +251,10 @@ fn float_over_everything(window: &tauri::WebviewWindow) {
 }
 
 /// Above other apps, never activated, no taskbar button: the Win32 equivalent
-/// of the AppKit behaviour above, via the overlay's HWND.
+/// of the AppKit behaviour above.
 #[cfg(target_os = "windows")]
 fn float_over_everything(window: &tauri::WebviewWindow) {
-    if let Ok(hwnd) = window.hwnd() {
-        crate::window::float_hwnd(hwnd.0);
-    }
+    crate::window::float_window(window);
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
