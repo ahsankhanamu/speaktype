@@ -5,16 +5,27 @@
   } from '@speaktype/ui';
   import Page from '../Page.svelte';
   import Section from '../Section.svelte';
+  import { detectPlatform } from '../../lib/format';
   import { shortcutSet, shortcutsReset, type ShortcutAction } from '../shortcuts';
   import { useShortcuts } from '../shortcuts.svelte';
 
+  /** The same detection format.ts / defaultDictationShortcut use. */
+  const IS_MAC = detectPlatform() === 'macos';
+
+  /** Rows for shortcuts only macOS wires: drawing rides the CGEventTap, and
+   * the menu-bar accelerators (no Windows menu bar exists; the tray menu has
+   * no accelerators) don't apply elsewhere. Cancel (Escape) works everywhere. */
   const FIXED: { label: string; caption: string; keys: string[] }[] = [
     { label: 'Cancel recording', caption: 'Only while recording', keys: ['Escape'] },
-    { label: 'Undo last stroke', caption: 'While drawing', keys: ['Super', 'Z'] },
-    { label: 'Copy prompt', caption: 'In quick review and Result', keys: ['Super', 'Enter'] },
-    { label: 'Open History', caption: 'From the menu bar menu', keys: ['Super', 'Y'] },
-    { label: 'Open Settings', caption: 'From the menu bar menu', keys: ['Super', ','] },
-    { label: 'Quit', caption: 'From the menu bar menu', keys: ['Super', 'Q'] },
+    ...(IS_MAC
+      ? [
+          { label: 'Undo last stroke', caption: 'While drawing', keys: ['Super', 'Z'] },
+          { label: 'Copy prompt', caption: 'In quick review and Result', keys: ['Super', 'Enter'] },
+          { label: 'Open History', caption: 'From the menu bar menu', keys: ['Super', 'Y'] },
+          { label: 'Open Settings', caption: 'From the menu bar menu', keys: ['Super', ','] },
+          { label: 'Quit', caption: 'From the menu bar menu', keys: ['Super', 'Q'] },
+        ]
+      : []),
   ];
   const REFUSALS = ['conflict', 'systemShortcut', 'registerFailed', 'invalid'];
 
@@ -26,23 +37,39 @@
   let recording = $state<ShortcutAction | null>(null);
 
   type Editable = { action: Exclude<ShortcutAction, 'drawKey'>; label: string; caption?: string; presets: { keys: string; label: string }[] };
+  /** Presets read in the platform's terms and mark the platform's real
+   * default. The chord is macOS-only (an event tap holds it), so Windows
+   * doesn't offer it at all. */
   const EDITABLE: Editable[] = [
     {
       action: 'dictation',
       label: 'Start / stop dictation',
       caption: 'Press once to start, again to stop',
-      presets: [
-        { keys: 'Super+Control', label: '⌃⌘ (default)' },
-        { keys: 'F9', label: 'F9' },
-        { keys: 'F8', label: 'F8' },
-      ],
+      presets: IS_MAC
+        ? [
+            { keys: 'Super+Control', label: '⌃⌘ (default)' },
+            { keys: 'F9', label: 'F9' },
+            { keys: 'F8', label: 'F8' },
+          ]
+        : [
+            { keys: 'F9', label: 'F9 (default)' },
+            { keys: 'F8', label: 'F8' },
+          ],
     },
-    { action: 'session', label: 'Start / stop a session', presets: [{ keys: 'Option+Super+K', label: '⌥⌘K (default)' }] },
+    {
+      action: 'session',
+      label: 'Start / stop a session',
+      presets: IS_MAC
+        ? [{ keys: 'Option+Super+K', label: '⌥⌘K (default)' }]
+        : [{ keys: 'Control+Option+K', label: 'Ctrl+Alt+K (default)' }],
+    },
     {
       action: 'screenshot',
       label: 'Take a screenshot',
       caption: 'Joins the current session or starts one',
-      presets: [{ keys: 'Super+Option+S', label: '⌥⌘S (default)' }],
+      presets: IS_MAC
+        ? [{ keys: 'Super+Option+S', label: '⌥⌘S (default)' }]
+        : [{ keys: 'Control+Option+S', label: 'Ctrl+Alt+S (default)' }],
     },
   ];
 
@@ -67,7 +94,9 @@
   async function restore() {
     const confirmed = await confirmAlert({
       title: 'Restore default shortcuts?',
-      message: 'Dictation goes back to ⌃⌘, sessions to ⌥⌘K, screenshots to ⌥⌘S and drawing to Right ⌥.',
+      message: IS_MAC
+        ? 'Dictation goes back to ⌃⌘, sessions to ⌥⌘K, screenshots to ⌥⌘S and drawing to Right ⌥.'
+        : 'Dictation goes back to F9, sessions to Ctrl+Alt+K, screenshots to Ctrl+Alt+S and drawing to Right Alt.',
       confirmLabel: 'Restore',
     });
     if (!confirmed) return;
@@ -125,18 +154,24 @@
           <PopupMenu
             label="Draw (hold)"
             bind:value={() => shortcuts.keys('drawKey'), (next) => save('drawKey', next)}
-            items={[
-              { value: 'right_option', label: 'Right ⌥' },
-              { value: 'right_command', label: 'Right ⌘' },
-              { value: 'fn', label: 'Fn' },
-            ]}
+            items={IS_MAC
+              ? [
+                  { value: 'right_option', label: 'Right ⌥' },
+                  { value: 'right_command', label: 'Right ⌘' },
+                  { value: 'fn', label: 'Fn' },
+                ]
+              : [
+                  { value: 'right_option', label: 'Right Alt' },
+                  { value: 'right_command', label: 'Right Win' },
+                  { value: 'fn', label: 'Fn' },
+                ]}
           />
         {/snippet}
       </Row>
     </Group>
   </Section>
 
-  <Section title="In SpeakType" note="Standard Mac shortcuts. They work while SpeakType is in front or its menu is open, and can't be changed.">
+  <Section title="In SpeakType" note={IS_MAC ? "Standard Mac shortcuts. They work while SpeakType is in front or its menu is open, and can't be changed." : "SpeakType's fixed shortcuts. They can't be changed."}>
     <Group>
       {#each FIXED as { label, caption, keys } (label)}
         <Row kind="control" label={label} caption={caption}>

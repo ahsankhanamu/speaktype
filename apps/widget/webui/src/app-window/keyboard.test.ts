@@ -57,15 +57,16 @@ afterEach(async () => {
 });
 
 describe('Settings → Keyboard', () => {
-  it('lists the four changeable shortcuts, then the fixed ones, in Apple modifier order', async () => {
+  it('lists the four changeable shortcuts, then the fixed ones the platform has', async () => {
     await open();
     const labels = [...document.querySelectorAll('.st-row .text .label')].map((el) => el.textContent);
     expect(labels).toEqual([
       'Start / stop dictation', 'Start / stop a session', 'Take a screenshot', 'Draw (hold)',
-      'Cancel recording', 'Undo last stroke', 'Copy prompt', 'Open History', 'Open Settings', 'Quit',
+      'Cancel recording',
     ]);
-    expect(caps('Start / stop a session')).toEqual(['⌥', '⌘', 'K']);
-    expect([...row('Quit').querySelectorAll('kbd')].map((el) => el.textContent?.trim())).toEqual(['⌘', 'Q']);
+    expect(caps('Start / stop a session')).toEqual(['Alt', 'Win', 'K']);
+    expect(row('Quit')).toBeUndefined();
+    expect(row('Undo last stroke')).toBeUndefined();
   });
 
   it('saves a recorded shortcut for that action only', async () => {
@@ -81,7 +82,7 @@ describe('Settings → Keyboard', () => {
     record('Take a screenshot', 'K', { altKey: true, metaKey: true });
     await vi.waitFor(() => expect(row('Take a screenshot').textContent).toContain('Already used for Start / stop a session'));
     expect(row('Take a screenshot').querySelector('.conflict')).not.toBeNull();
-    expect(caps('Take a screenshot')).toEqual(['⌥', '⌘', 'S']);
+    expect(caps('Take a screenshot')).toEqual(['Alt', 'Win', 'S']);
     expect(button('Use anyway')).toBeUndefined();
   });
 
@@ -110,11 +111,11 @@ describe('Settings → Keyboard', () => {
     (document.querySelector('[aria-label="Change Start / stop dictation"]') as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     const items = await vi.waitFor(() => {
       const found = [...document.querySelectorAll('[role=menuitemradio], [role=menuitem]')];
-      expect(found.length).toBe(4);
+      expect(found.length).toBe(3);
       return found;
     });
-    expect(items.map((el) => el.textContent?.trim())).toEqual(['⌃⌘ (default)', 'F9', 'F8', 'Record a shortcut…']);
-    (items[1] as HTMLElement).click();
+    expect(items.map((el) => el.textContent?.trim())).toEqual(['F9 (default)', 'F8', 'Record a shortcut…']);
+    (items[0] as HTMLElement).click();
     await vi.waitFor(() => expect(api.shortcutSet).toHaveBeenCalledWith('dictation', 'F9', false));
   });
 
@@ -126,7 +127,7 @@ describe('Settings → Keyboard', () => {
       expect(found.length).toBe(2);
       return found;
     });
-    expect(items.map((el) => el.textContent?.trim())).toEqual(['⌥⌘K (default)', 'Record a shortcut…']);
+    expect(items.map((el) => el.textContent?.trim())).toEqual(['Ctrl+Alt+K (default)', 'Record a shortcut…']);
     expect(document.querySelector('[aria-label="Change Take a screenshot"]')).not.toBeNull();
   });
 
@@ -138,7 +139,7 @@ describe('Settings → Keyboard', () => {
       expect(found.length).toBe(3);
       return found;
     });
-    expect(items.map((el) => el.textContent?.trim())).toEqual(['Right ⌥', 'Right ⌘', 'Fn']);
+    expect(items.map((el) => el.textContent?.trim())).toEqual(['Right Alt', 'Right Win', 'Fn']);
     (items[1] as HTMLElement).click();
     await vi.waitFor(() => expect(api.shortcutSet).toHaveBeenCalledWith('drawKey', 'right_command', false));
   });

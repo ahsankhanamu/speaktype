@@ -438,7 +438,7 @@ describe('setup and server', () => {
     bus.emit('onboarding:finished', { hotkey: 'Super+Control' });
     await settle();
     expect(text()).toContain("You're all set");
-    expect(text()).toContain('Click the mic or press ⌃⌘');
+    expect(text()).toContain('Click the mic or press CtrlWin');
     button('Dismiss')!.click();
     await settle();
     expect(text()).not.toContain("You're all set");
