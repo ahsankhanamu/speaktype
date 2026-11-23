@@ -300,6 +300,13 @@ fn current_draw_key(app: &AppHandle) -> Option<DrawKey> {
 /// Build the overlays (when always-on drawing is on) and start the draw-key
 /// tap. Called once at startup.
 pub fn start(app: &AppHandle) {
+    // Windows has no draw-key tap yet, so overlays there would be inert
+    // fullscreen webviews. Building one synchronously on the main thread during
+    // setup can also deadlock in WebView2 (Tauri documents this for sync
+    // handlers; it froze the app at startup here). Port the tap first.
+    if cfg!(target_os = "windows") {
+        return;
+    }
     if current_draw_key(app).is_some() {
         ensure_overlays(app);
     }
