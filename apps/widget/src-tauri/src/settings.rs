@@ -524,6 +524,19 @@ impl Settings {
             }
             changed = true;
         }
+        // A defaults file written on another platform reads as the macOS
+        // table; a value nobody ever chose moves to this platform's table
+        // (a no-op on macOS, where the two are the same).
+        let mut migrated = false;
+        for (action, keys) in settings.shortcuts.clone() {
+            if let Some(new_keys) = shortcuts::migrate_macos_default(action, &keys) {
+                settings.shortcuts.insert(action, new_keys);
+                migrated = true;
+            }
+        }
+        if migrated {
+            changed = true;
+        }
         if settings.stt_provider.is_none() {
             settings.stt_provider = Some(if is_app_managed_url(&settings.api_url) {
                 ProviderConfig::Local {
@@ -749,7 +762,10 @@ mod tests {
         assert_eq!(settings.history_limit, Some(100));
         assert!(!settings.launch_at_login);
         assert_eq!(settings.onboarding_step, 0);
-        assert_eq!(settings.shortcut(ShortcutAction::Session), "Option+Super+K");
+        assert_eq!(
+            settings.shortcut(ShortcutAction::Session),
+            ShortcutAction::Session.default_keys()
+        );
         assert!(settings.live_captions);
         assert!(!settings.keep_session_audio);
         assert_eq!(settings.widget_corner, "bottom_right");
@@ -925,7 +941,7 @@ mod tests {
 
         assert_eq!(
             settings.shortcut(ShortcutAction::Dictation),
-            "Super+Control",
+            ShortcutAction::Dictation.default_keys(),
             "only the unreadable value resets"
         );
         assert_eq!(settings.shortcut(ShortcutAction::Session), "Option+Super+J");
@@ -951,16 +967,62 @@ mod tests {
         assert_eq!(settings.shortcuts[&ShortcutAction::DrawKey], "fn");
     }
 
+    /// A settings.json written while the defaults were the macOS ones (before
+    /// this build, or on the other platform) carries values nobody chose: on
+    /// Windows it moves to the Windows table, on macOS it already matches.
+    #[test]
+    fn a_file_holding_the_macos_defaults_moves_to_this_platforms_defaults() {
+        let store = speaktype_stt::MemoryStore::new();
+        let macos_table: BTreeMap<ShortcutAction, String> = ShortcutAction::ALL
+            .iter()
+            .map(|action| {
+                (
+                    *action,
+                    shortcuts::ShortcutPlatform::Macos
+                        .default_keys(*action)
+                        .to_string(),
+                )
+            })
+            .collect();
+        let json = serde_json::to_string(&Settings {
+            shortcuts: macos_table,
+            // Set so `changed` below reports the shortcut migration alone.
+            stt_provider: Some(ProviderConfig::Local {
+                model: String::new(),
+            }),
+            ..Settings::default()
+        })
+        .expect("serialize");
+
+        let (settings, changed) = Settings::load_from(Ok(Some(&json)), &store).expect("parse");
+
+        for action in ShortcutAction::ALL {
+            assert_eq!(
+                settings.shortcuts[&action],
+                action.default_keys(),
+                "an unchanged default reads as this platform's default"
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
+        assert!(
+            changed,
+            "the macOS defaults were rewritten to the Windows table"
+        );
+        #[cfg(target_os = "macos")]
+        assert!(
+            !changed,
+            "the macOS defaults are already this platform's own"
+        );
+    }
+
     #[test]
     fn a_new_install_gets_the_spec_defaults() {
         assert_eq!(
             shortcuts(&Settings::default()),
-            vec![
-                (ShortcutAction::Dictation, "Super+Control"),
-                (ShortcutAction::Session, "Option+Super+K"),
-                (ShortcutAction::Screenshot, "Option+Super+S"),
-                (ShortcutAction::DrawKey, "right_option"),
-            ]
+            ShortcutAction::ALL
+                .iter()
+                .map(|action| (*action, action.default_keys()))
+                .collect::<Vec<_>>()
         );
     }
 
@@ -974,7 +1036,7 @@ mod tests {
         assert_eq!(settings.shortcut(ShortcutAction::Dictation), "F8");
         assert_eq!(
             settings.shortcut(ShortcutAction::Screenshot),
-            "Option+Super+S"
+            ShortcutAction::Screenshot.default_keys()
         );
     }
 
