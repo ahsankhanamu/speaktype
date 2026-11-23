@@ -2,7 +2,7 @@
   import { Clock } from '@lucide/svelte';
   import { Button, EmptyState, Keycap, SearchField, Segmented, Skeleton, formatShortcut } from '@speaktype/ui';
   import { liveQuery } from '../../lib/data';
-  import { defaultDictationShortcut } from '../../lib/format';
+  import { defaultDictationShortcut, defaultSessionShortcut } from '../../lib/format';
   import { getHistory, sessionList } from '../../lib/ipc';
   import { useSettings } from '../settings.svelte';
   import HistoryDetail from './history/HistoryDetail.svelte';
@@ -45,7 +45,7 @@
       {#snippet actions()}
         <span class="hint">
           Dictate with {#each hotkey as key}<Keycap {key} />{/each} · Start a session with
-          {#each formatShortcut(['Option', 'Super', 'K']) as key}<Keycap {key} />{/each}
+          {#each formatShortcut(defaultSessionShortcut().split('+')) as key}<Keycap {key} />{/each}
         </span>
       {/snippet}
     </EmptyState>
