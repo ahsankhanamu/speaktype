@@ -49,6 +49,15 @@ export function detectPlatform(): 'macos' | 'windows' | 'linux' | 'unknown' {
   return 'unknown';
 }
 
+/**
+ * The dictation shortcut a fresh install gets, matching the Rust defaults
+ * (spec §5): the chord on macOS, F9 elsewhere — Windows keeps off Super,
+ * which the OS reserves (Win+Alt+K is the system mic mute).
+ */
+export function defaultDictationShortcut(platform: ReturnType<typeof detectPlatform> = detectPlatform()): string {
+  return platform === 'macos' ? 'Super+Control' : 'F9';
+}
+
 export function normalizeHotkey(hotkey: string): string {
   if (!hotkey) return hotkey;
   return hotkey

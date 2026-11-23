@@ -24,6 +24,7 @@
   import SessionBar from './SessionBar.svelte';
   import { useSession, type Saved } from './session.svelte';
   import { EDGE_INSET, createLayout, sameRegions, type Box, type Extent } from './windowFit';
+  import { defaultDictationShortcut } from '../lib/format';
 
   const SIZES = { regular: 40, large: 50 } as const;
   const DRAG_PX = 5;
@@ -278,7 +279,7 @@
           {#key view.kind}
             <div class="face {view.kind}" class:round bind:this={face} in:fade={{ duration: duration.fast }}>
               {#if view.kind === 'idle'}
-                <Tooltip label="Dictate" shortcut={(settings.data?.shortcuts?.dictation ?? 'Super+Control').split('+')}>
+                <Tooltip label="Dictate" shortcut={(settings.data?.shortcuts?.dictation ?? defaultDictationShortcut()).split('+')}>
                   {#snippet children(tooltipProps)}
                     <button type="button" {...tooltipProps} class="mic" aria-label="Dictate" onclick={mic}>
                       <MicGlyph size={Math.round(size / 2)} />
