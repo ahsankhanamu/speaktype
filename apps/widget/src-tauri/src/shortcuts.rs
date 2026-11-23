@@ -49,12 +49,55 @@ impl ShortcutAction {
     }
 
     pub(crate) fn default_keys(self) -> &'static str {
+        ShortcutPlatform::CURRENT.default_keys(self)
+    }
+}
+
+/// The two spec tables (spec §5). Both stay callable on any host so the
+/// load-time migration and the tests can read either platform's defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShortcutPlatform {
+    Macos,
+    /// The other platform's table: on macOS only the tests construct it.
+    #[allow(dead_code)]
+    Windows,
+}
+
+impl ShortcutPlatform {
+    /// The table this build hands out.
+    #[cfg(target_os = "macos")]
+    pub(crate) const CURRENT: ShortcutPlatform = ShortcutPlatform::Macos;
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) const CURRENT: ShortcutPlatform = ShortcutPlatform::Windows;
+
+    pub(crate) fn default_keys(self, action: ShortcutAction) -> &'static str {
         match self {
-            ShortcutAction::Dictation => "Super+Control",
-            ShortcutAction::Session => "Option+Super+K",
-            ShortcutAction::Screenshot => "Super+Option+S",
-            ShortcutAction::DrawKey => "right_option",
+            ShortcutPlatform::Macos => macos_default_keys(action),
+            ShortcutPlatform::Windows => windows_default_keys(action),
         }
+    }
+}
+
+/// The spec §5 table macOS ships with. `Option` is the app's stored spelling
+/// of Alt everywhere; [`spec_keys`] re-spells it for the plugin.
+fn macos_default_keys(action: ShortcutAction) -> &'static str {
+    match action {
+        ShortcutAction::Dictation => "Super+Control",
+        ShortcutAction::Session => "Option+Super+K",
+        ShortcutAction::Screenshot => "Option+Super+S",
+        ShortcutAction::DrawKey => "right_option",
+    }
+}
+
+/// The Windows table. Windows 11 owns the Win+Alt family (Win+Alt+K is the
+/// system mic mute), so nothing here uses Super, and the macOS-only chord —
+/// which only a CGEventTap can hold — becomes F9.
+fn windows_default_keys(action: ShortcutAction) -> &'static str {
+    match action {
+        ShortcutAction::Dictation => "F9",
+        ShortcutAction::Session => "Control+Option+K",
+        ShortcutAction::Screenshot => "Control+Option+S",
+        ShortcutAction::DrawKey => "right_option",
     }
 }
 
@@ -241,6 +284,21 @@ fn default_for(action: ShortcutAction) -> String {
     canonical(action.default_keys()).expect("defaults are valid shortcuts")
 }
 
+/// A stored value that is still the macOS default was never chosen by anyone:
+/// on another platform it moves to that platform's default. Real choices — and
+/// either platform's own defaults — are kept exactly as stored, which also
+/// makes this a no-op on macOS.
+pub(crate) fn migrate_macos_default(action: ShortcutAction, keys: &str) -> Option<String> {
+    let stored = canonical(keys)?;
+    let macos_default =
+        canonical(ShortcutPlatform::Macos.default_keys(action)).expect("defaults are valid");
+    if stored != macos_default {
+        return None;
+    }
+    let current = action.default_keys();
+    (stored != current).then(|| current.to_string())
+}
+
 /// What Settings → Keyboard shows: every action in menu order.
 pub(crate) fn bindings(current: &BTreeMap<ShortcutAction, String>) -> Vec<ShortcutBinding> {
     ShortcutAction::ALL
@@ -404,17 +462,87 @@ mod tests {
 
     #[test]
     fn defaults_are_the_spec_table() {
+        let expected: Vec<(ShortcutAction, String)> = ShortcutAction::ALL
+            .iter()
+            .map(|action| (*action, action.default_keys().to_string()))
+            .collect();
         assert_eq!(
             default_bindings(&BTreeMap::new())
                 .into_iter()
                 .collect::<Vec<_>>(),
-            vec![
-                (ShortcutAction::Dictation, "Super+Control".to_string()),
-                (ShortcutAction::Session, "Option+Super+K".to_string()),
-                (ShortcutAction::Screenshot, "Option+Super+S".to_string()),
-                (ShortcutAction::DrawKey, "right_option".to_string()),
-            ]
+            expected
         );
+    }
+
+    #[test]
+    fn the_macos_table_is_the_spec_table() {
+        for (action, keys) in [
+            (ShortcutAction::Dictation, "Super+Control"),
+            (ShortcutAction::Session, "Option+Super+K"),
+            (ShortcutAction::Screenshot, "Option+Super+S"),
+            (ShortcutAction::DrawKey, "right_option"),
+        ] {
+            assert_eq!(ShortcutPlatform::Macos.default_keys(action), keys);
+        }
+    }
+
+    /// Windows 11 owns the Win+Alt family (Win+Alt+K is the system mic mute,
+    /// Game Bar takes the rest), so the Windows table keeps off Super and
+    /// turns the macOS-only chord into F9. Everything on it must parse as a
+    /// plugin shortcut and clear `validate` — the macOS system-default table
+    /// never rejects a Control+Alt combo.
+    #[test]
+    fn the_windows_table_stays_off_super_and_registers() {
+        for (action, keys) in [
+            (ShortcutAction::Dictation, "F9"),
+            (ShortcutAction::Session, "Control+Option+K"),
+            (ShortcutAction::Screenshot, "Control+Option+S"),
+            (ShortcutAction::DrawKey, "right_option"),
+        ] {
+            assert_eq!(ShortcutPlatform::Windows.default_keys(action), keys);
+            assert!(!keys.contains("Super"), "Windows reserves the Win+… family");
+            if action != ShortcutAction::DrawKey {
+                assert!(spec_keys(keys).is_some(), "{keys} must parse for the plugin");
+                validate(action, keys, false, &BTreeMap::new())
+                    .unwrap_or_else(|e| panic!("{keys} must pass validate: {}", e.message));
+            }
+        }
+        // The user-facing spelling of the same combo validates to the stored one.
+        assert_eq!(
+            validate(ShortcutAction::Session, "Control+Alt+K", false, &BTreeMap::new())
+                .expect("Control+Alt combos are not system defaults"),
+            "Control+Option+K"
+        );
+    }
+
+    #[test]
+    fn an_unchanged_macos_default_moves_to_this_platforms_default() {
+        // (action, the macOS default, the Windows default)
+        let table = [
+            (ShortcutAction::Dictation, "Super+Control", "F9"),
+            (ShortcutAction::Session, "Option+Super+K", "Control+Option+K"),
+            (ShortcutAction::Screenshot, "Option+Super+S", "Control+Option+S"),
+            // The draw key's default is the same on both platforms.
+            (ShortcutAction::DrawKey, "right_option", "right_option"),
+        ];
+        for (action, macos, _windows) in table {
+            let current = action.default_keys();
+            let expected = (macos != current).then(|| current.to_string());
+            assert_eq!(migrate_macos_default(action, macos), expected);
+            // Alt is how a Windows-side writer would spell the same chord.
+            let alt_spelling = macos.replace("Option", "Alt");
+            assert_eq!(migrate_macos_default(action, &alt_spelling), expected);
+        }
+
+        // A real choice never moves.
+        for (action, chosen) in [
+            (ShortcutAction::Dictation, "F8"),
+            (ShortcutAction::Session, "Option+Super+J"),
+            (ShortcutAction::Screenshot, "Control+Option+S"),
+            (ShortcutAction::DrawKey, "fn"),
+        ] {
+            assert_eq!(migrate_macos_default(action, chosen), None);
+        }
     }
 
     #[test]
@@ -546,15 +674,15 @@ mod tests {
                 },
                 ShortcutBinding {
                     action: ShortcutAction::Session,
-                    keys: "Option+Super+K".to_string(),
+                    keys: ShortcutAction::Session.default_keys().to_string(),
                 },
                 ShortcutBinding {
                     action: ShortcutAction::Screenshot,
-                    keys: "Option+Super+S".to_string(),
+                    keys: ShortcutAction::Screenshot.default_keys().to_string(),
                 },
                 ShortcutBinding {
                     action: ShortcutAction::DrawKey,
-                    keys: "right_option".to_string(),
+                    keys: ShortcutAction::DrawKey.default_keys().to_string(),
                 },
             ]
         );
@@ -572,8 +700,8 @@ mod tests {
         live
     }
 
-    /// Start from the spec defaults, as startup leaves them: the plugin keys
-    /// registered, the tap armed and tracked by the live map.
+    /// Start from this platform's defaults, as startup leaves them: the plugin
+    /// keys registered, and the tap (macOS's chord) armed but untracked.
     fn armed() -> (
         FakePlatform,
         LiveShortcuts,
@@ -592,6 +720,10 @@ mod tests {
     #[test]
     fn set_reregisters_only_that_action() {
         let (platform, mut live, current) = armed();
+        let session_spec = spec_keys(ShortcutAction::Session.default_keys()).expect("plugin key");
+        let screenshot_spec =
+            spec_keys(ShortcutAction::Screenshot.default_keys()).expect("plugin key");
+        let j_spec = spec_keys("Option+Super+J").expect("plugin key");
 
         apply(
             &platform,
@@ -603,19 +735,22 @@ mod tests {
         )
         .expect("J is free");
 
+        let mut registered = platform.registered();
+        registered.sort();
+        let mut expected = vec![j_spec.clone(), screenshot_spec];
+        expected.sort();
         assert_eq!(
-            platform.registered(),
-            vec!["Alt+Super+KeyJ".to_string(), "Alt+Super+KeyS".to_string()],
-            "the screenshot still works; the chord is the tap, not a plugin key"
+            registered, expected,
+            "the screenshot still works; the dictation key is untouched"
         );
         assert_eq!(
-            platform.press("Alt+Super+KeyK"),
+            platform.press(&session_spec),
             None,
             "the session's old key was released"
         );
         assert_eq!(*platform.taps.borrow(), 0, "the tap was never restarted");
         assert_eq!(
-            platform.press("Alt+Super+KeyJ"),
+            platform.press(&j_spec),
             Some(ShortcutAction::Session)
         );
     }
@@ -681,13 +816,15 @@ mod tests {
     #[test]
     fn the_conflict_is_refused_before_the_os_is_touched() {
         let (platform, mut live, current) = armed();
+        let session_keys = current[&ShortcutAction::Session].clone();
+        let session_spec = spec_keys(&session_keys).expect("plugin key");
 
         let e = apply(
             &platform,
             &mut live,
             &current,
             ShortcutAction::Dictation,
-            "Option+Super+K",
+            &session_keys,
             false,
         )
         .expect_err("the session holds it");
@@ -698,10 +835,7 @@ mod tests {
             .calls()
             .iter()
             .any(|call| call.starts_with("disarm")));
-        assert_eq!(
-            platform.press("Alt+Super+KeyK"),
-            Some(ShortcutAction::Session)
-        );
+        assert_eq!(platform.press(&session_spec), Some(ShortcutAction::Session));
     }
 
     #[test]
@@ -711,6 +845,8 @@ mod tests {
             refuse: vec!["Super+Option+X"],
             ..platform
         };
+        let screenshot_spec =
+            spec_keys(ShortcutAction::Screenshot.default_keys()).expect("plugin key");
 
         let e = apply(
             &platform,
@@ -724,7 +860,7 @@ mod tests {
 
         assert_eq!(e.kind, "registerFailed");
         assert_eq!(
-            platform.press("Alt+Super+KeyS"),
+            platform.press(&screenshot_spec),
             Some(ShortcutAction::Screenshot),
             "the previous key was put back"
         );
@@ -819,10 +955,22 @@ mod tests {
 
         let restored = default_bindings(&current);
 
-        assert_eq!(restored[&ShortcutAction::Dictation], "Super+Control");
-        assert_eq!(restored[&ShortcutAction::Session], "Option+Super+K");
-        assert_eq!(restored[&ShortcutAction::Screenshot], "Option+Super+S");
-        assert_eq!(restored[&ShortcutAction::DrawKey], "right_option");
+        assert_eq!(
+            restored[&ShortcutAction::Dictation],
+            ShortcutAction::Dictation.default_keys()
+        );
+        assert_eq!(
+            restored[&ShortcutAction::Session],
+            ShortcutAction::Session.default_keys()
+        );
+        assert_eq!(
+            restored[&ShortcutAction::Screenshot],
+            ShortcutAction::Screenshot.default_keys()
+        );
+        assert_eq!(
+            restored[&ShortcutAction::DrawKey],
+            ShortcutAction::DrawKey.default_keys()
+        );
         assert_eq!(
             restored.len(),
             ShortcutAction::ALL.len(),

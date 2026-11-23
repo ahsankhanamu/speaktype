@@ -8,6 +8,7 @@ import {
   formatByteSize,
   keyFromKeyboardEvent,
   detectPlatform,
+  defaultDictationShortcut,
 } from './format';
 
 describe('normalizeHotkey', () => {
@@ -117,5 +118,14 @@ describe('keyFromKeyboardEvent', () => {
 describe('detectPlatform', () => {
   it('detects macOS from userAgent', () => {
     expect(detectPlatform()).toBe('unknown'); // jsdom default UA is not mac
+  });
+});
+
+describe('defaultDictationShortcut', () => {
+  it('is the macOS chord only on macOS; F9 everywhere else', () => {
+    expect(defaultDictationShortcut('macos')).toBe('Super+Control');
+    expect(defaultDictationShortcut('windows')).toBe('F9');
+    expect(defaultDictationShortcut('linux')).toBe('F9');
+    expect(defaultDictationShortcut('unknown')).toBe('F9');
   });
 });

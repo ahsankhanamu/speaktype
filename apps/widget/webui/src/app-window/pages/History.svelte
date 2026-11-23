@@ -2,6 +2,7 @@
   import { Clock } from '@lucide/svelte';
   import { Button, EmptyState, Keycap, SearchField, Segmented, Skeleton, formatShortcut } from '@speaktype/ui';
   import { liveQuery } from '../../lib/data';
+  import { defaultDictationShortcut } from '../../lib/format';
   import { getHistory, sessionList } from '../../lib/ipc';
   import { useSettings } from '../settings.svelte';
   import HistoryDetail from './history/HistoryDetail.svelte';
@@ -35,7 +36,7 @@
     if (!selected && entries.length) selectedKey = entries[0].key;
   });
 
-  const hotkey = $derived(formatShortcut((settings.data?.shortcuts?.dictation ?? 'Super+Control').split('+')));
+  const hotkey = $derived(formatShortcut((settings.data?.shortcuts?.dictation ?? defaultDictationShortcut()).split('+')));
 </script>
 
 {#if loaded && !items.length}
