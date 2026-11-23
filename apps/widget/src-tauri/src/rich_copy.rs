@@ -15,6 +15,32 @@ pub struct SessionCopy<'a> {
     pub html_for_rich_text: &'a str,
 }
 
+/// The CF_HTML payload the Windows clipboard expects: a header of byte
+/// offsets followed by the fragment wrapped in the fragment markers. The
+/// offsets are fixed-width, so the header's own length is known before the
+/// numbers are filled in and the math stays simple.
+///
+/// <https://learn.microsoft.com/windows/win32/dataxchg/html-clipboard-format>
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn cf_html(fragment: &str) -> String {
+    const PREFIX: &str = "<html><body><!--StartFragment-->";
+    const SUFFIX: &str = "<!--EndFragment--></body></html>";
+    let empty_header = format!(
+        "Version:0.9\r\nStartHTML:{:010}\r\nEndHTML:{:010}\r\n\
+         StartFragment:{:010}\r\nEndFragment:{:010}\r\n",
+        0, 0, 0, 0
+    );
+    let start_html = empty_header.len();
+    let start_fragment = start_html + PREFIX.len();
+    let end_fragment = start_fragment + fragment.len();
+    let end_html = end_fragment + SUFFIX.len();
+    format!(
+        "Version:0.9\r\nStartHTML:{:010}\r\nEndHTML:{:010}\r\n\
+         StartFragment:{:010}\r\nEndFragment:{:010}\r\n{}{}{}",
+        start_html, end_html, start_fragment, end_fragment, PREFIX, fragment, SUFFIX
+    )
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use super::{SessionCopy, MARKER};
@@ -91,7 +117,122 @@ pub fn write_session_copy(app: &tauri::AppHandle, copy: SessionCopy) -> Result<(
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+mod win {
+    use super::{cf_html, SessionCopy, MARKER};
+    use std::time::Duration;
+    use windows_sys::Win32::Foundation::{GlobalFree, HGLOBAL};
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, IsClipboardFormatAvailable, OpenClipboard,
+        RegisterClipboardFormatW, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+
+    /// Closes the clipboard when the write is done, however it ends.
+    struct OpenClipboardGuard;
+
+    impl OpenClipboardGuard {
+        fn new() -> Option<Self> {
+            // Another app may hold the clipboard for a moment.
+            for _ in 0..10 {
+                if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
+                    return Some(Self);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            None
+        }
+    }
+
+    impl Drop for OpenClipboardGuard {
+        fn drop(&mut self) {
+            unsafe { CloseClipboard() };
+        }
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn register(name: &str) -> u32 {
+        let name = wide(name);
+        unsafe { RegisterClipboardFormatW(name.as_ptr()) }
+    }
+
+    /// Copy `bytes` into a movable global block and hand it to the clipboard.
+    /// The system owns the block afterwards; on failure it is freed here.
+    unsafe fn set_bytes(format: u32, bytes: &[u8]) -> bool {
+        let block: HGLOBAL = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1)) };
+        if block.is_null() {
+            return false;
+        }
+        let ptr = unsafe { GlobalLock(block) };
+        if ptr.is_null() {
+            unsafe { GlobalFree(block) };
+            return false;
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
+            GlobalUnlock(block);
+        }
+        if unsafe { SetClipboardData(format, block) }.is_null() {
+            unsafe { GlobalFree(block) };
+            return false;
+        }
+        true
+    }
+
+    fn nul_terminated_utf8(text: &str) -> Vec<u8> {
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.push(0);
+        bytes
+    }
+
+    pub fn write(copy: &SessionCopy) -> bool {
+        let Some(_guard) = OpenClipboardGuard::new() else {
+            return false;
+        };
+        if unsafe { EmptyClipboard() } == 0 {
+            return false;
+        }
+
+        let text = wide(copy.text);
+        // SAFETY: `text` lives until the end of this function and the byte view
+        // covers exactly its initialized u16 elements.
+        let text_bytes = unsafe {
+            std::slice::from_raw_parts(
+                text.as_ptr() as *const u8,
+                text.len() * std::mem::size_of::<u16>(),
+            )
+        };
+        let html = cf_html(copy.html);
+        let marker = register(MARKER);
+
+        unsafe {
+            set_bytes(CF_UNICODETEXT as u32, text_bytes)
+                && set_bytes(register("HTML Format"), &nul_terminated_utf8(&html))
+                && set_bytes(marker, &[0u8])
+        }
+    }
+
+    pub fn has_marker() -> bool {
+        let marker = register(MARKER);
+        marker != 0 && unsafe { IsClipboardFormatAvailable(marker) } != 0
+    }
+}
+
+/// Put a session copy on the clipboard.
+#[cfg(target_os = "windows")]
+pub fn write_session_copy(_app: &tauri::AppHandle, copy: SessionCopy) -> Result<(), String> {
+    if win::write(&copy) {
+        Ok(())
+    } else {
+        Err("The clipboard didn't accept the copy".into())
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn write_session_copy(_app: &tauri::AppHandle, copy: SessionCopy) -> Result<(), String> {
     crate::commands::copy_to_clipboard(copy.text.to_owned())
 }
@@ -102,9 +243,46 @@ pub fn is_session_copy() -> bool {
     {
         mac::has_marker(&objc2_app_kit::NSPasteboard::generalPasteboard())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        win::has_marker()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         false
+    }
+}
+
+#[cfg(test)]
+mod cf_html_tests {
+    use super::cf_html;
+
+    fn offset(doc: &str, key: &str) -> usize {
+        let at = doc.find(key).expect("header field") + key.len();
+        doc[at..at + 10].parse().expect("ten-digit offset")
+    }
+
+    #[test]
+    fn offsets_point_at_the_fragment_and_the_document_end() {
+        let fragment = "<p>hello <b>world</b></p>";
+        let doc = cf_html(fragment);
+        let start_html = offset(&doc, "StartHTML:");
+        let end_html = offset(&doc, "EndHTML:");
+        let start_fragment = offset(&doc, "StartFragment:");
+        let end_fragment = offset(&doc, "EndFragment:");
+
+        assert_eq!(start_html, doc.find("<html>").expect("document start"));
+        assert_eq!(&doc[start_fragment..end_fragment], fragment);
+        assert_eq!(&doc[start_html..start_fragment], "<html><body><!--StartFragment-->");
+        assert_eq!(end_html, doc.len());
+        assert_eq!(&doc[end_fragment..end_html], "<!--EndFragment--></body></html>");
+    }
+
+    #[test]
+    fn an_empty_fragment_still_has_a_valid_header() {
+        let doc = cf_html("");
+        assert_eq!(offset(&doc, "StartFragment:"), offset(&doc, "EndFragment:"));
+        assert_eq!(offset(&doc, "EndHTML:"), doc.len());
     }
 }
 
