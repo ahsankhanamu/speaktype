@@ -366,14 +366,14 @@ mod windows {
         true
     }
 
-    /// Screen capture is not implemented on Windows yet (no screenshot
-    /// picker, no per-app permission to report), so no grant is claimed.
+    /// Windows has no screen-capture permission: the snip overlay
+    /// (`ms-screenclip:`, see capture.rs) is the user's own consent each time.
     pub fn screen_recording_granted() -> bool {
-        false
+        true
     }
 
     pub fn request_screen_recording() -> bool {
-        false
+        true
     }
 }
 
