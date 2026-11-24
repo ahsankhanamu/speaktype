@@ -249,8 +249,8 @@ describe('downloads', () => {
 describe('Try it', () => {
   it('shows the configured hotkey as keycaps', async () => {
     start({ onboarding_step: 4, shortcuts: { dictation: 'Super+Control' } });
-    await vi.waitFor(() => expect([...document.querySelectorAll('kbd .glyph')].map((k) => k.textContent?.trim())).toEqual(['⌃', '⌘']));
-    expect([...document.querySelectorAll('kbd .word')].map((k) => k.textContent)).toEqual(['control', 'command']);
+    await vi.waitFor(() => expect([...document.querySelectorAll('kbd .glyph')].map((k) => k.textContent?.trim())).toEqual(['Ctrl', 'Win']));
+    expect([...document.querySelectorAll('kbd .word')].map((k) => k.textContent)).toEqual(['', '']);
   });
 
   it('celebrates the first dictation and finishes on Done', async () => {

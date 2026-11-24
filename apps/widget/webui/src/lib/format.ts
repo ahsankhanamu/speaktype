@@ -1,3 +1,5 @@
+import { detectPlatform, type ShortcutPlatform } from '@speaktype/ui';
+
 const MIB = 1024 * 1024;
 const GIB = MIB * 1024;
 
@@ -40,22 +42,26 @@ export function formatDuration(seconds: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-export function detectPlatform(): 'macos' | 'windows' | 'linux' | 'unknown' {
-  const platform = typeof navigator !== 'undefined' ? navigator.platform || '' : '';
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
-  if (/Mac|iPhone|iPad|iPod/.test(platform) || /Mac OS X/.test(ua)) return 'macos';
-  if (/Win/.test(platform) || /Windows/.test(ua)) return 'windows';
-  if (/Linux/.test(platform) || /Linux/.test(ua)) return 'linux';
-  return 'unknown';
-}
+// The detection itself lives in @speaktype/ui, next to formatShortcut, so the
+// keycaps and the app agree on one platform everywhere.
+export { detectPlatform } from '@speaktype/ui';
+export type { ShortcutPlatform } from '@speaktype/ui';
 
 /**
  * The dictation shortcut a fresh install gets, matching the Rust defaults
  * (spec §5): the chord on macOS, F9 elsewhere — Windows keeps off Super,
  * which the OS reserves (Win+Alt+K is the system mic mute).
  */
-export function defaultDictationShortcut(platform: ReturnType<typeof detectPlatform> = detectPlatform()): string {
+export function defaultDictationShortcut(platform: ShortcutPlatform = detectPlatform()): string {
   return platform === 'macos' ? 'Super+Control' : 'F9';
+}
+
+/**
+ * The session shortcut a fresh install gets, matching the Rust defaults
+ * (spec §5): ⌥⌘K on macOS, Ctrl+Alt+K elsewhere.
+ */
+export function defaultSessionShortcut(platform: ShortcutPlatform = detectPlatform()): string {
+  return platform === 'macos' ? 'Option+Super+K' : 'Control+Option+K';
 }
 
 export function normalizeHotkey(hotkey: string): string {

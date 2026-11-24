@@ -9,6 +9,7 @@ import {
   keyFromKeyboardEvent,
   detectPlatform,
   defaultDictationShortcut,
+  defaultSessionShortcut,
 } from './format';
 
 describe('normalizeHotkey', () => {
@@ -127,5 +128,14 @@ describe('defaultDictationShortcut', () => {
     expect(defaultDictationShortcut('windows')).toBe('F9');
     expect(defaultDictationShortcut('linux')).toBe('F9');
     expect(defaultDictationShortcut('unknown')).toBe('F9');
+  });
+});
+
+describe('defaultSessionShortcut', () => {
+  it('is ⌥⌘K only on macOS; Ctrl+Alt+K everywhere else', () => {
+    expect(defaultSessionShortcut('macos')).toBe('Option+Super+K');
+    expect(defaultSessionShortcut('windows')).toBe('Control+Option+K');
+    expect(defaultSessionShortcut('linux')).toBe('Control+Option+K');
+    expect(defaultSessionShortcut('unknown')).toBe('Control+Option+K');
   });
 });

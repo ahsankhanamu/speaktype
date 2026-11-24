@@ -11,6 +11,8 @@
 
   let { hotkey }: { hotkey: string } = $props();
 
+  // The word under the keycap: the macOS glyphs need it spelled out, the
+  // Ctrl/Alt/Shift/Win labels name themselves and show no word.
   const KEY_NAMES: Record<string, string> = { '⌃': 'control', '⌥': 'option', '⇧': 'shift', '⌘': 'command' };
   const keys = $derived(formatShortcut(hotkey.split('+')));
   const GETTING_READY = 'Getting ready…';
