@@ -64,6 +64,9 @@
       {/if}
     {/snippet}
   </Row>
+  {#if state.detail && (state.tone === 'danger' || state.tone === 'warning')}
+    <p class="reason" class:danger={state.tone === 'danger'} role={state.tone === 'danger' ? 'alert' : 'status'}>{state.detail}</p>
+  {/if}
 </div>
 
 <style>
@@ -81,6 +84,18 @@
   }
   .state.strong {
     color: var(--st-text);
+  }
+  .reason {
+    margin: -6px 0 10px;
+    /* Lines up with the caption: Row's 14px inset + 24px tile + 10px gap. */
+    padding-left: 48px;
+    color: var(--st-text-secondary);
+    font-size: var(--st-font-caption);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+  .reason.danger {
+    color: var(--st-danger-text);
   }
   :global(.model-options) {
     display: inline-grid;
