@@ -192,7 +192,7 @@ describe('Speech models sheet data', () => {
     });
     options.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     const del = await vi.waitFor(() => {
-      const item = [...document.querySelectorAll('[role=menuitem]')].find((el) => el.textContent === 'Delete');
+      const item = [...document.querySelectorAll('[role=menuitem]')].find((el) => el.textContent?.trim() === 'Delete');
       expect(item).toBeDefined();
       return item as HTMLElement;
     });
