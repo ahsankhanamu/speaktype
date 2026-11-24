@@ -1,7 +1,6 @@
 <script lang="ts">
   import { AudioLines, ChevronsUpDown, Download, Pause, X } from '@lucide/svelte';
   import { Button, DropdownMenu, IconButton, MenuItem, ProgressRing, Row, Spinner, StatusDot } from '@speaktype/ui';
-  import { DropdownMenu as Bits } from 'bits-ui';
   import { plainModel } from './models';
   import { runModelAction, type ModelRow } from './models.svelte';
 
@@ -49,9 +48,9 @@
             <DropdownMenu.Trigger class="model-options" aria-label="{row.name} model options">
               <ChevronsUpDown size={13} strokeWidth={2} aria-hidden="true" />
             </DropdownMenu.Trigger>
-            <DropdownMenu.Content>
+            <DropdownMenu.Content align="end">
               <MenuItem label="Use" onSelect={() => runModelAction('use', id)} />
-              <Bits.Item class="st-menu-item danger" onSelect={onremove}>Delete</Bits.Item>
+              <MenuItem label="Delete" destructive onSelect={onremove} />
             </DropdownMenu.Content>
           </DropdownMenu.Root>
         {:else if state.action === 'resume'}
@@ -107,9 +106,6 @@
     border-radius: 50%;
     background: var(--st-fill);
     color: var(--st-text);
-  }
-  :global(.st-menu-item.danger:not([data-highlighted])) {
-    color: var(--st-danger-text);
   }
   :global(.model-options:focus-visible) {
     outline: none;

@@ -735,8 +735,9 @@ mod win {
     };
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
-        TerminateProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+        TerminateProcess, WaitForSingleObject, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SYNCHRONIZE,
+        PROCESS_TERMINATE,
     };
 
     /// FILETIME counts 100 ns ticks since 1601; the pidfile stores Unix seconds.
@@ -792,15 +793,20 @@ mod win {
         }
     }
 
+    /// Kill and wait for the exit. TerminateProcess only starts the kill: a
+    /// new server started at once could find port 8002 still held and exit 1.
     pub fn terminate(pid: u32) {
         unsafe {
-            let process = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            let process = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid);
             if !process.is_null() {
                 TerminateProcess(process, 1);
+                WaitForSingleObject(process, EXIT_WAIT_MS);
                 CloseHandle(process);
             }
         }
     }
+
+    const EXIT_WAIT_MS: u32 = 2_000;
 
     /// Run `f` with a query handle on a process that is still running.
     fn with_live<T>(pid: u32, f: impl FnOnce(HANDLE) -> Option<T>) -> Option<T> {

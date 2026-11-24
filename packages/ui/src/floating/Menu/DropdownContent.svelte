@@ -4,11 +4,13 @@
   import '../menu.css';
   import { pop } from '../../motion';
 
-  let { children }: { children: Snippet } = $props();
+  /** `end` for a trigger at the trailing edge of a row, so the menu opens
+   *  toward the content instead of off the side of its container. */
+  let { children, align = 'start' }: { children: Snippet; align?: 'start' | 'center' | 'end' } = $props();
 </script>
 
 <DropdownMenu.Portal>
-  <DropdownMenu.Content forceMount sideOffset={6} align="start" collisionPadding={8}>
+  <DropdownMenu.Content forceMount sideOffset={6} {align} collisionPadding={8}>
     {#snippet child({ props, wrapperProps, open })}
       {#if open}
         <div {...wrapperProps}>

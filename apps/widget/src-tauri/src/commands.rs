@@ -1268,6 +1268,9 @@ async fn restart_server_with_model(
             log_message(&format!("[load_model] Failed to save model setting: {}", e));
         }
     }
+    // The sheet marks "In use" from the settings; without this it kept showing
+    // the old model after a switch that worked, inviting a second switch.
+    crate::settings::emit_settings_changed(app);
 
     emit_model_progress(app, model, "starting", "Starting whisper server...");
     if let Some(info) = crate::server::start_server(app, model) {
