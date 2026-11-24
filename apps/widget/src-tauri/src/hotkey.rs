@@ -83,12 +83,14 @@ fn plugin_on(app: &AppHandle, keys: &str, press: fn(&AppHandle)) -> bool {
         return false;
     };
     let app_handle = app.clone();
+    let pressed_keys = keys.to_string();
     match app
         .global_shortcut()
         .on_shortcut(shortcut, move |_app, _shortcut, event| {
             if event.state != ShortcutState::Pressed {
                 return;
             }
+            crate::logging::log_message(&format!("[shortcut] Pressed {pressed_keys}"));
             press(&app_handle);
         }) {
         Ok(()) => {

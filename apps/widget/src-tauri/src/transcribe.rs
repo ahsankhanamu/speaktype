@@ -9,7 +9,10 @@ use speaktype_stt::{
 use tauri::{AppHandle, Runtime};
 use tokio_util::sync::CancellationToken;
 
+#[cfg(not(windows))]
 pub(crate) const LOCAL_NAME: &str = "On this Mac";
+#[cfg(windows)]
+pub(crate) const LOCAL_NAME: &str = "On this PC";
 
 /// The bundled clip the Providers page's Test button sends.
 pub(crate) const TEST_CLIP: &[u8] = include_bytes!("../../../../assets/test-clip-3s.wav");
@@ -413,7 +416,7 @@ mod tests {
             service_name(&ProviderConfig::Local {
                 model: "base".to_string()
             }),
-            "On this Mac"
+            LOCAL_NAME
         );
         assert_eq!(
             service_name(&ProviderConfig::Server {
