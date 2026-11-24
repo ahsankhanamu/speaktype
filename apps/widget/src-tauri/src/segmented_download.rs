@@ -86,11 +86,43 @@ fn load_parts(path: &Path) -> PartsState {
     PartsState::default()
 }
 
+/// `std::fs::rename`, patient on Windows: a file just written is often held
+/// for a moment by an antivirus scan (or a handle still closing), and the
+/// rename fails with "Access is denied" (os error 5) or a sharing violation
+/// (32). That failed the very last step of a finished download. macOS: one try.
+pub(crate) fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let mut delay = std::time::Duration::from_millis(50);
+        for _ in 0..8 {
+            match std::fs::rename(from, to) {
+                Err(e) if is_transient_lock(&e) => {
+                    std::thread::sleep(delay);
+                    delay = (delay * 2).min(std::time::Duration::from_millis(800));
+                }
+                other => return other,
+            }
+        }
+    }
+    std::fs::rename(from, to)
+}
+
+#[cfg(windows)]
+fn is_transient_lock(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(5) | Some(32))
+}
+
+/// Every byte is already on disk: finish without asking the server for more.
+/// A Range request starting at the end of the file is answered 416.
+fn is_complete(state: &PartsState) -> bool {
+    state.total > 0 && sum_completed(&state.completed) >= state.total
+}
+
 fn save_parts_sync(path: &Path, state: &PartsState) -> Result<(), String> {
     let tmp = path.with_extension("parts.json.tmp");
     let json = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
     std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+    rename_with_retry(&tmp, path).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -469,6 +501,22 @@ pub async fn download_segmented(
                 model_name, len
             ));
         }
+    }
+
+    if is_complete(&state) {
+        logging::log_message(&format!(
+            "[downloader] {} is already fully downloaded; finishing",
+            model_name
+        ));
+        return finalize(
+            &app,
+            &model_name,
+            &temp_path,
+            &file_path,
+            &parts_file,
+            &state,
+        )
+        .await;
     }
 
     // Discover size + Range support with a probe GET.
@@ -1059,7 +1107,7 @@ async fn finalize(
             let f = File::open(&temp).map_err(|e| e.to_string())?;
             f.sync_all().map_err(|e| e.to_string())?;
         }
-        std::fs::rename(&temp, &dest).map_err(|e| e.to_string())?;
+        rename_with_retry(&temp, &dest).map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(&parts);
         Ok::<(), String>(())
     })
@@ -1085,4 +1133,32 @@ async fn finalize(
         downloaded as f64 / 1024.0 / 1024.0
     ));
     Ok(file_path.to_path_buf())
+}
+
+#[cfg(test)]
+mod completion_tests {
+    use super::*;
+
+    fn state(total: u64, completed: Vec<(u64, u64)>) -> PartsState {
+        PartsState {
+            etag: None,
+            total,
+            completed,
+        }
+    }
+
+    /// A download whose bytes are all on disk finishes locally. Probing the
+    /// server from the end of the file is a 416 that no retry can fix.
+    #[test]
+    fn a_fully_downloaded_part_is_complete() {
+        assert!(is_complete(&state(147_951_465, vec![(0, 147_951_465)])));
+        assert!(is_complete(&state(100, vec![(0, 60), (60, 100)])));
+    }
+
+    #[test]
+    fn a_gap_or_an_unknown_size_is_not_complete() {
+        assert!(!is_complete(&state(100, vec![(0, 60), (70, 100)])));
+        assert!(!is_complete(&state(0, vec![(0, 100)])));
+        assert!(!is_complete(&state(100, vec![])));
+    }
 }

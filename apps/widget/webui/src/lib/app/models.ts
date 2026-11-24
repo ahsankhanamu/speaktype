@@ -30,7 +30,7 @@ export interface ModelState {
   label: string;
   tone: 'success' | 'accent' | 'warning' | 'danger' | 'neutral';
   action: 'use' | 'download' | 'pause' | 'cancel' | 'resume' | 'retry' | null;
-  /** Bytes and time left, while downloading. */
+  /** Bytes and time left while downloading; the reason when retrying or failed. */
   detail?: string;
   /** 0–100, while downloading. */
   percent?: number;
@@ -84,8 +84,10 @@ export function modelState(m: ModelInfo, progress: ModelProgress | undefined, ac
   if (progress && phase === 'paused') {
     return { label: `Paused at ${Math.round(progress.percent ?? 0)}%`, tone: 'neutral', action: 'resume' };
   }
-  if (progress && phase === 'retrying') return { label: progress.message ?? 'Retrying…', tone: 'warning', action: null };
-  if (progress && phase === 'error') return { label: progress.message ?? 'Download failed', tone: 'danger', action: 'retry' };
+  // The trailing label stays short; the reason goes under the row, where it
+  // can wrap instead of crushing the model's name and caption.
+  if (progress && phase === 'retrying') return withDetail({ label: 'Retrying…', tone: 'warning', action: null }, progress.message);
+  if (progress && phase === 'error') return withDetail({ label: 'Download failed', tone: 'danger', action: 'retry' }, progress.message);
   if (m.downloaded) {
     return m.id === activeId
       ? { label: 'In use', tone: 'success', action: null }
@@ -97,4 +99,8 @@ export function modelState(m: ModelInfo, progress: ModelProgress | undefined, ac
   }
   const { size } = plainModel(m.id);
   return { label: size ? `Download · ${size}` : 'Download', tone: 'neutral', action: 'download' };
+}
+
+function withDetail(state: ModelState, detail: string | null | undefined): ModelState {
+  return detail ? { ...state, detail } : state;
 }

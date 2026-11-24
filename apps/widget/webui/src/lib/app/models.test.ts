@@ -65,14 +65,23 @@ describe('modelState', () => {
     expect(s).toEqual({ label: 'Paused at 41%', tone: 'neutral', action: 'resume' });
   });
 
-  it('passes the retrying message through as a warning', () => {
+  it('keeps the retrying label short and passes the message through as detail', () => {
     const message = 'Connection lost — retrying in 8s… (2/5)';
-    expect(state(model(), { phase: 'retrying', message })).toEqual({ label: message, tone: 'warning', action: null });
+    expect(state(model(), { phase: 'retrying', message })).toEqual({
+      label: 'Retrying…',
+      tone: 'warning',
+      action: null,
+      detail: message,
+    });
   });
 
-  it('shows the failure with Try again', () => {
+  it('shows a short failure label with Try again, and the reason as detail', () => {
     const s = state(model(), { phase: 'error', message: 'Not enough disk space' });
-    expect(s).toEqual({ label: 'Not enough disk space', tone: 'danger', action: 'retry' });
+    expect(s).toEqual({ label: 'Download failed', tone: 'danger', action: 'retry', detail: 'Not enough disk space' });
+  });
+
+  it('says Download failed with no detail when there is no message', () => {
+    expect(state(model(), { phase: 'error' })).toEqual({ label: 'Download failed', tone: 'danger', action: 'retry' });
   });
 
   it.each(['preparing', 'stopping', 'starting', 'loading'])('says Getting ready… while %s', (phase) => {
