@@ -69,12 +69,19 @@ pub struct LastDictation {
 
 /// Open the microphone and the chunk session. The dictation state is set by
 /// the controller that calls this.
+/// A lock poisoned by an earlier panic: say which, instead of a bare
+/// "Microphone unavailable" that looks like a device problem.
+fn lock_failed(what: &str) -> DictationState {
+    log_message(&format!("[dictation] Can't start: the {what} lock is poisoned by an earlier panic"));
+    controller::mic_unavailable()
+}
+
 fn begin_recording(app: &AppHandle, state: &AppState) -> Result<(), DictationState> {
     let (settings, input_device) = state
         .settings
         .lock()
         .map(|s| (s.clone(), s.input_device.clone()))
-        .map_err(|_| controller::mic_unavailable())?;
+        .map_err(|_| lock_failed("settings"))?;
 
     // Hard gate (spec §12): without the model, the microphone or Accessibility
     // there is nothing to record into, so the failing step's notice and
@@ -100,11 +107,11 @@ fn begin_recording(app: &AppHandle, state: &AppState) -> Result<(), DictationSta
         let last = state
             .last_active_window
             .lock()
-            .map_err(|_| controller::mic_unavailable())?;
+            .map_err(|_| lock_failed("last_active_window"))?;
         let mut tw = state
             .target_window
             .lock()
-            .map_err(|_| controller::mic_unavailable())?;
+            .map_err(|_| lock_failed("target_window"))?;
         *tw = last.clone();
     }
 
@@ -112,7 +119,7 @@ fn begin_recording(app: &AppHandle, state: &AppState) -> Result<(), DictationSta
     let mut recorder = state
         .recorder
         .lock()
-        .map_err(|_| controller::mic_unavailable())?;
+        .map_err(|_| lock_failed("recorder"))?;
     let buffer = recorder.buffer();
     let app_for_switch = app.clone();
     recorder
@@ -129,7 +136,7 @@ fn begin_recording(app: &AppHandle, state: &AppState) -> Result<(), DictationSta
     let mut chunk_session = state
         .chunk_session
         .lock()
-        .map_err(|_| controller::mic_unavailable())?;
+        .map_err(|_| lock_failed("chunk_session"))?;
     if let Some(old) = chunk_session.take() {
         old.abort();
     }
@@ -391,6 +398,7 @@ pub fn toggle_recording(
     #[allow(unused_variables)] state: State<'_, AppState>,
     #[allow(unused_variables)] is_recording: bool,
 ) -> Result<(), String> {
+    log_message("[dictation] Press from the widget");
     press_dictation(&app);
     Ok(())
 }
@@ -425,6 +433,7 @@ pub fn cancel_dictation(app: &AppHandle) {
 /// phase the take actually reached.
 pub fn toggle_from_tray(app: AppHandle, item: tauri::menu::MenuItem<tauri::Wry>) {
     tauri::async_runtime::spawn(async move {
+        log_message("[dictation] Press from the tray");
         press_dictation(&app);
         let recording = app
             .state::<AppState>()

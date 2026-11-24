@@ -66,6 +66,7 @@ unsafe extern "C" {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    log_panics();
     let specta_builder = ipc_export::builder();
     let session_muted: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     tauri::Builder::default()
@@ -663,6 +664,22 @@ fn handle_termination_signals(app: &tauri::AppHandle) {
 /// us there anyway: it runs in a kill-on-close Job Object (see `server.rs`).
 #[cfg(not(unix))]
 fn handle_termination_signals(_app: &tauri::AppHandle) {}
+
+/// Panics go to the app log as well as stderr. A Windows GUI app has no
+/// stderr, and a panic that poisons a lock otherwise leaves only its effect
+/// behind (every later dictation "Microphone unavailable").
+fn log_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        logging::log_message(&format!(
+            "[panic] thread '{}': {}",
+            thread.name().unwrap_or("<unnamed>"),
+            info
+        ));
+        default(info);
+    }));
+}
 
 /// The app's handle for the signal thread, the one place without one.
 static MAIN_APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();

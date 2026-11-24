@@ -219,20 +219,21 @@ impl<'a, H: DictationHost, G: ServerGate> Dictation<'a, H, G> {
                     log_message("[dictation] a start is already in flight");
                     return;
                 }
+                // The latch stays held until the microphone is open and the
+                // state says Recording: a second press in that window (a
+                // hotkey firing twice) would otherwise open it again.
                 if self.gate.ready() {
-                    self.pressing.store(false, Ordering::SeqCst);
                     self.start();
                 } else {
                     self.set(DictationState::new(DictationPhase::Preparing, None));
-                    let ready = self.gate.wait().await;
-                    self.pressing.store(false, Ordering::SeqCst);
-                    if ready {
+                    if self.gate.wait().await {
                         self.start();
                     } else {
                         log_message("[dictation] Speech model did not start");
                         self.set(server_error());
                     }
                 }
+                self.pressing.store(false, Ordering::SeqCst);
             }
         }
     }
@@ -367,6 +368,44 @@ mod tests {
             }
             true
         }
+    }
+
+    /// A host that reports whether the press latch is still held while the
+    /// microphone opens. A second press arriving then (a hotkey firing twice,
+    /// ~10 ms apart on Windows) must see the latch and back off; when it was
+    /// already released, both presses opened the microphone.
+    struct LatchProbe {
+        latch: &'static AtomicBool,
+        held_during_start: Mutex<Option<bool>>,
+    }
+
+    impl DictationHost for LatchProbe {
+        fn state(&self) -> DictationState {
+            DictationState::idle()
+        }
+        fn set_state(&self, _state: DictationState) {}
+        fn start_recording(&self) -> Result<(), DictationState> {
+            *self.held_during_start.lock().unwrap() = Some(self.latch.load(Ordering::SeqCst));
+            Ok(())
+        }
+        fn stop_recording(&self) -> Result<(Vec<f32>, u32), String> {
+            Ok((Vec::new(), 16_000))
+        }
+        fn cancel_recording(&self) {}
+        fn transcribe(&self, _samples: Vec<f32>, _sample_rate: u32) {}
+    }
+
+    #[tokio::test]
+    async fn the_press_latch_is_held_while_the_microphone_opens() {
+        let latch: &'static AtomicBool = Box::leak(pressing());
+        let host = LatchProbe {
+            latch,
+            held_during_start: Mutex::new(None),
+        };
+        let mut d = Dictation::new(&host, &Ready, latch);
+        d.press().await;
+        assert_eq!(*host.held_during_start.lock().unwrap(), Some(true));
+        assert!(!latch.load(Ordering::SeqCst), "released once the start is done");
     }
 
     #[tokio::test]
@@ -547,7 +586,7 @@ mod tests {
         );
         assert_eq!(
             state.notice.as_ref().map(|n| n.message.as_str()),
-            Some("Couldn't reach Groq. Used On this Mac.")
+            Some(format!("Couldn't reach Groq. Used {}.", crate::transcribe::LOCAL_NAME).as_str())
         );
     }
 
