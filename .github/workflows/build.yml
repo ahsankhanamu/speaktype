@@ -57,7 +57,8 @@ jobs:
           cache: npm
 
       - name: Install JS dependencies
-        run: npm ci && npx -w @speaktype/ui playwright install chromium
+        run: npm ci
 
-      - name: Verify (fmt, clippy, tests, type checks, visual)
-        run: make verify
+      # Visual tests compare against baseline screenshots kept on dev machines, not in git.
+      - name: Verify (fmt, clippy, tests, type checks)
+        run: make ci
