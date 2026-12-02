@@ -140,6 +140,43 @@ pub fn show_widget_at(app: &AppHandle, corner: WidgetCorner) -> Result<(), Strin
     .map_err(|e| e.to_string())
 }
 
+/// Keep the floating widget on screen. It has no taskbar button, so when
+/// Windows minimizes it (Show desktop, Win+D, Win+M) nothing could bring it
+/// back short of a restart. Windows can also drop it out of the topmost band
+/// while it keeps WS_EX_TOPMOST (seen under a Teams call window); Tauri's
+/// `set_always_on_top(true)` is then a no-op because the flag looks set. A widget the user hid stays hidden: only a
+/// minimized one is restored.
+#[cfg(target_os = "windows")]
+pub fn spawn_widget_keeper(app: AppHandle) {
+    if let Some(widget) = app.get_webview_window("main") {
+        if let Ok(hwnd) = widget.hwnd() {
+            crate::window::keep_on_top(hwnd.0 as isize);
+        }
+    }
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let Some(widget) = app.get_webview_window("main") else {
+            continue;
+        };
+        let visible = widget.is_visible().unwrap_or(false);
+        if visible && widget.is_minimized().unwrap_or(false) {
+            crate::logging::log_message(
+                "[widget] Windows minimized the widget (Show desktop?) — restoring it",
+            );
+            let _ = widget.unminimize();
+            crate::window::float_window(&widget);
+        }
+        // Backstop for the event hook below (a reorder without a foreground
+        // change, or a hook Windows dropped).
+        if visible && crate::window::fell_out_of_topmost(&widget) {
+            crate::logging::log_message(
+                "[widget] The widget fell below other windows (found by the 1s check) — putting it back on top",
+            );
+            crate::window::restore_topmost(&widget);
+        }
+    });
+}
+
 /// True when macOS has granted screen recording to this build.
 #[tauri::command]
 #[specta::specta]
