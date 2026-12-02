@@ -109,9 +109,11 @@ fn golden_coding_agent() {
         .map(|s| s.len() as u64)
         .sum();
     assert_eq!(rendered.total_image_bytes, total);
+    // Golden files use `/`; on Windows the bundle paths use `\`.
     let actual = rendered
         .text
-        .replace(bundle_dir.to_str().unwrap(), "{{bundle}}");
+        .replace(bundle_dir.to_str().unwrap(), "{{bundle}}")
+        .replace(std::path::MAIN_SEPARATOR, "/");
     assert_eq!(actual, golden("coding_agent.md"));
 }
 

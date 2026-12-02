@@ -85,7 +85,8 @@ pub fn blocks(detail: &SessionDetail, bundle_dir: &Path) -> Vec<Block> {
                 let file = format!("images/{n:02}-{kind}.png");
                 out.push(Block::Image {
                     label: format!("{label} {n}"),
-                    bundle_path: bundle_dir.join(&file),
+                    // Joined part by part so the path uses the platform's separator throughout.
+                    bundle_path: bundle_dir.join("images").join(format!("{n:02}-{kind}.png")),
                     file,
                     capture: item.image_path.as_deref().map(PathBuf::from),
                 });
@@ -393,7 +394,7 @@ mod tests {
             Some("captures/m.png"),
         )]);
         let rendered = assemble(&d, Target::CodingAgent, "", &dir);
-        let path = dir.join("images/01-mark.png");
+        let path = dir.join("images").join("01-mark.png");
         assert_eq!(rendered.text, format!("![Mark 1](<{}>)", path.display()));
     }
 
@@ -421,7 +422,7 @@ mod tests {
             Some("captures/m.png"),
         )]);
         let html = render_html(&blocks(&d, &dir), "");
-        let path = dir.join("images/01-mark.png").display().to_string();
+        let path = dir.join("images").join("01-mark.png").display().to_string();
         assert!(
             html.contains("src=\"data:image/png;base64,cG5n\""),
             "{html}"
@@ -456,7 +457,7 @@ mod tests {
             Some("captures/m.png"),
         )]);
         let html = render_html_with(&blocks(&d, &dir), "", ImageSource::File);
-        let path = dir.join("images/01-mark.png").display().to_string();
+        let path = dir.join("images").join("01-mark.png").display().to_string();
         assert!(html.contains(&format!("src=\"file://{path}\"")), "{html}");
         assert!(!html.contains("base64"), "{html}");
     }
