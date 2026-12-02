@@ -416,8 +416,7 @@ pub fn watch_pointer(window: &WebviewWindow) {
 
 /// Whether the Windows pointer poll is already running.
 #[cfg(target_os = "windows")]
-static POINTER_WATCHED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static POINTER_WATCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Follow the pointer on Windows. AppKit's event monitors don't exist here, so
 /// a short poll of the global cursor drives `update_pass_through` the same way

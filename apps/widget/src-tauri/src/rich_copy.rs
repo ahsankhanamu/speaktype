@@ -126,7 +126,9 @@ mod win {
         CloseClipboard, EmptyClipboard, IsClipboardFormatAvailable, OpenClipboard,
         RegisterClipboardFormatW, SetClipboardData,
     };
-    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows_sys::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+    };
     use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 
     /// Closes the clipboard when the write is done, however it ends.
@@ -273,9 +275,15 @@ mod cf_html_tests {
 
         assert_eq!(start_html, doc.find("<html>").expect("document start"));
         assert_eq!(&doc[start_fragment..end_fragment], fragment);
-        assert_eq!(&doc[start_html..start_fragment], "<html><body><!--StartFragment-->");
+        assert_eq!(
+            &doc[start_html..start_fragment],
+            "<html><body><!--StartFragment-->"
+        );
         assert_eq!(end_html, doc.len());
-        assert_eq!(&doc[end_fragment..end_html], "<!--EndFragment--></body></html>");
+        assert_eq!(
+            &doc[end_fragment..end_html],
+            "<!--EndFragment--></body></html>"
+        );
     }
 
     #[test]

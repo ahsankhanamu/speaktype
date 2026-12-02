@@ -405,7 +405,10 @@ mod tests {
         let mut d = Dictation::new(&host, &Ready, latch);
         d.press().await;
         assert_eq!(*host.held_during_start.lock().unwrap(), Some(true));
-        assert!(!latch.load(Ordering::SeqCst), "released once the start is done");
+        assert!(
+            !latch.load(Ordering::SeqCst),
+            "released once the start is done"
+        );
     }
 
     #[tokio::test]
@@ -586,7 +589,13 @@ mod tests {
         );
         assert_eq!(
             state.notice.as_ref().map(|n| n.message.as_str()),
-            Some(format!("Couldn't reach Groq. Used {}.", crate::transcribe::LOCAL_NAME).as_str())
+            Some(
+                format!(
+                    "Couldn't reach Groq. Used {}.",
+                    crate::transcribe::LOCAL_NAME
+                )
+                .as_str()
+            )
         );
     }
 

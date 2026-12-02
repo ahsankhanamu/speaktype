@@ -720,11 +720,7 @@ mod windows {
 
     /// The captured HWND when it still exists in that process, else the same
     /// window by caption, else the process's first visible top-level window.
-    fn find_window(
-        pid: u32,
-        title: Option<&str>,
-        hwnd: Option<isize>,
-    ) -> Option<HWND> {
+    fn find_window(pid: u32, title: Option<&str>, hwnd: Option<isize>) -> Option<HWND> {
         unsafe {
             if let Some(raw) = hwnd.filter(|h| *h != 0) {
                 let candidate = raw as HWND;

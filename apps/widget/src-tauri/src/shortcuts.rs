@@ -502,15 +502,23 @@ mod tests {
             assert_eq!(ShortcutPlatform::Windows.default_keys(action), keys);
             assert!(!keys.contains("Super"), "Windows reserves the Win+… family");
             if action != ShortcutAction::DrawKey {
-                assert!(spec_keys(keys).is_some(), "{keys} must parse for the plugin");
+                assert!(
+                    spec_keys(keys).is_some(),
+                    "{keys} must parse for the plugin"
+                );
                 validate(action, keys, false, &BTreeMap::new())
                     .unwrap_or_else(|e| panic!("{keys} must pass validate: {}", e.message));
             }
         }
         // The user-facing spelling of the same combo validates to the stored one.
         assert_eq!(
-            validate(ShortcutAction::Session, "Control+Alt+K", false, &BTreeMap::new())
-                .expect("Control+Alt combos are not system defaults"),
+            validate(
+                ShortcutAction::Session,
+                "Control+Alt+K",
+                false,
+                &BTreeMap::new()
+            )
+            .expect("Control+Alt combos are not system defaults"),
             "Control+Option+K"
         );
     }
@@ -520,8 +528,16 @@ mod tests {
         // (action, the macOS default, the Windows default)
         let table = [
             (ShortcutAction::Dictation, "Super+Control", "F9"),
-            (ShortcutAction::Session, "Option+Super+K", "Control+Option+K"),
-            (ShortcutAction::Screenshot, "Option+Super+S", "Control+Option+S"),
+            (
+                ShortcutAction::Session,
+                "Option+Super+K",
+                "Control+Option+K",
+            ),
+            (
+                ShortcutAction::Screenshot,
+                "Option+Super+S",
+                "Control+Option+S",
+            ),
             // The draw key's default is the same on both platforms.
             (ShortcutAction::DrawKey, "right_option", "right_option"),
         ];
@@ -749,10 +765,7 @@ mod tests {
             "the session's old key was released"
         );
         assert_eq!(*platform.taps.borrow(), 0, "the tap was never restarted");
-        assert_eq!(
-            platform.press(&j_spec),
-            Some(ShortcutAction::Session)
-        );
+        assert_eq!(platform.press(&j_spec), Some(ShortcutAction::Session));
     }
 
     #[test]
