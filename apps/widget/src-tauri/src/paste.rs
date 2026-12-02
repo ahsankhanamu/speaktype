@@ -532,6 +532,34 @@ fn vk_for_key(key_name: &str) -> Option<u16> {
     })
 }
 
+/// Bring one of SpeakType's own windows (Settings, History, About) to the front.
+#[cfg(target_os = "windows")]
+pub fn bring_to_front(hwnd: isize) -> bool {
+    windows::bring_to_front(hwnd)
+}
+
+/// Windows shell surfaces that take the foreground while the user reaches for
+/// something: the taskbar and its tray overflow, Start and Search, the desktop,
+/// menus. Tool windows (palettes, popups) are never a dictation target either.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn is_shell_surface(class: &str, tool_window: bool) -> bool {
+    const SHELL: &[&str] = &[
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "NotifyIconOverflowWindow",
+        "TopLevelWindowForOverflowXamlIsland",
+        "XamlExplorerHostIslandWindow",
+        "Windows.UI.Core.CoreWindow",
+        "Progman",
+        "WorkerW",
+        "#32768",
+        "ForegroundStaging",
+        "MultitaskingViewFrame",
+        "TaskSwitcherWnd",
+    ];
+    tool_window || SHELL.contains(&class)
+}
+
 #[cfg(target_os = "windows")]
 mod windows {
     use super::WindowInfo;
@@ -548,9 +576,10 @@ mod windows {
         KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindow, GetWindowTextLengthW,
-        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-        SetForegroundWindow, ShowWindow, GW_OWNER, SW_RESTORE, WNDENUMPROC,
+        BringWindowToTop, EnumWindows, GetClassNameW, GetForegroundWindow, GetWindow,
+        GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+        IsIconic, IsWindow, IsWindowVisible, SetForegroundWindow, ShowWindow, GWL_EXSTYLE,
+        GW_OWNER, SW_RESTORE, WNDENUMPROC, WS_EX_TOOLWINDOW,
     };
 
     /// Build one keyboard `INPUT` for a virtual key or a Unicode code unit.
@@ -615,6 +644,14 @@ mod windows {
         }
     }
 
+    fn class_of(hwnd: HWND) -> String {
+        unsafe {
+            let mut buf = [0u16; 256];
+            let n = GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            String::from_utf16_lossy(&buf[..n.max(0) as usize])
+        }
+    }
+
     pub fn frontmost_window() -> Option<WindowInfo> {
         unsafe {
             let hwnd = GetForegroundWindow();
@@ -624,6 +661,16 @@ mod windows {
             let mut pid = 0u32;
             GetWindowThreadProcessId(hwnd, &mut pid);
             if pid == 0 || pid == std::process::id() {
+                return None;
+            }
+            // The taskbar, the tray overflow, Start and menus are in front only
+            // while the user reaches for something (often SpeakType's own tray
+            // icon). They are never where dictation should land, so the tracker
+            // keeps the app the user was in before.
+            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            if IsWindowVisible(hwnd) == 0
+                || super::is_shell_surface(&class_of(hwnd), ex_style & WS_EX_TOOLWINDOW != 0)
+            {
                 return None;
             }
             let title = title_of(hwnd);
@@ -782,6 +829,13 @@ mod windows {
         find_window(pid, window.title.as_deref(), window.hwnd).is_some_and(raise)
     }
 
+    /// Bring one of SpeakType's own windows to the front. The widget never
+    /// activates, so SpeakType is never the foreground app and a plain
+    /// `set_focus` is refused: the window would open behind the app in front.
+    pub fn bring_to_front(hwnd: isize) -> bool {
+        hwnd != 0 && raise(hwnd as HWND)
+    }
+
     pub fn activate_pid(pid: u32) -> bool {
         find_window(pid, None, None).is_some_and(raise)
     }
@@ -868,6 +922,22 @@ mod tests {
         assert_eq!(TEST_TYPING_TEXT, "SpeakType test");
         assert!(TEST_TYPING_TEXT.is_ascii());
         assert!(!TEST_TYPING_TEXT.contains('\n'));
+    }
+
+    #[test]
+    fn the_taskbar_tray_and_menus_are_never_a_paste_target() {
+        for class in [
+            "Shell_TrayWnd",
+            "TopLevelWindowForOverflowXamlIsland",
+            "NotifyIconOverflowWindow",
+            "Windows.UI.Core.CoreWindow",
+            "#32768",
+        ] {
+            assert!(is_shell_surface(class, false), "{class}");
+        }
+        assert!(is_shell_surface("Chrome_WidgetWin_1", true));
+        assert!(!is_shell_surface("CASCADIA_HOSTING_WINDOW_CLASS", false));
+        assert!(!is_shell_surface("Chrome_WidgetWin_1", false));
     }
 
     #[test]
