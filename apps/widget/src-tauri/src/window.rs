@@ -124,6 +124,131 @@ pub(crate) fn float_window(window: &WebviewWindow) {
     let _ = window.set_shadow(false);
 }
 
+/// True when a visible, non-topmost window sits above the widget in the
+/// z-order: the widget lost its topmost band even if its style says otherwise.
+#[cfg(target_os = "windows")]
+pub(crate) fn fell_out_of_topmost(window: &WebviewWindow) -> bool {
+    window.hwnd().is_ok_and(|h| demoted(h.0 as isize))
+}
+
+/// Put the widget back in the topmost band without activating it.
+#[cfg(target_os = "windows")]
+pub(crate) fn restore_topmost(window: &WebviewWindow) {
+    if let Ok(h) = window.hwnd() {
+        raise_topmost(h.0 as isize);
+    }
+}
+
+/// The widget's HWND, for the foreground hook (0: not installed).
+#[cfg(target_os = "windows")]
+static KEPT_ON_TOP: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Re-raise the widget the moment another window comes to the front.
+///
+/// Something outside SpeakType (seen with a Teams call and Remote Desktop
+/// RemoteApp windows) can push the widget out of the topmost band. tao then
+/// writes WS_EX_TOPMOST back into the style on its next style change, so the
+/// window *looks* topmost while it sits under normal windows, and
+/// `set_always_on_top(true)` does nothing. A window that covers the widget
+/// almost always arrives as a foreground change, so that is when we check.
+#[cfg(target_os = "windows")]
+pub(crate) fn keep_on_top(hwnd: isize) {
+    use std::sync::atomic::Ordering;
+    use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, GetMessageW, TranslateMessage, EVENT_SYSTEM_FOREGROUND,
+        EVENT_SYSTEM_MINIMIZEEND, MSG, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    };
+
+    unsafe extern "system" fn on_event(
+        _hook: HWINEVENTHOOK,
+        _event: u32,
+        _hwnd: windows_sys::Win32::Foundation::HWND,
+        _object: i32,
+        _child: i32,
+        _thread: u32,
+        _time: u32,
+    ) {
+        let widget = KEPT_ON_TOP.load(Ordering::SeqCst);
+        if widget != 0 && demoted(widget) {
+            crate::logging::log_message(&format!(
+                "[widget] {:?} came to the front over the widget — putting it back on top",
+                crate::paste::get_frontmost_window().map(|w| w.name)
+            ));
+            raise_topmost(widget);
+        }
+    }
+
+    if KEPT_ON_TOP.swap(hwnd, Ordering::SeqCst) != 0 {
+        return;
+    }
+    std::thread::spawn(|| unsafe {
+        // Out-of-context hooks are delivered to this thread's message queue.
+        let hook = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_MINIMIZEEND,
+            std::ptr::null_mut(),
+            Some(on_event),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        );
+        if hook.is_null() {
+            crate::logging::log_message("[widget] Could not watch the foreground window");
+            return;
+        }
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    });
+}
+
+/// True when a visible, non-topmost window sits above `hwnd` in the z-order.
+#[cfg(target_os = "windows")]
+fn demoted(hwnd: isize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindow, GetWindowLongPtrW, IsIconic, IsWindowVisible, GWL_EXSTYLE, GW_HWNDPREV,
+        WS_EX_TOPMOST,
+    };
+    unsafe {
+        let hwnd = hwnd as windows_sys::Win32::Foundation::HWND;
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return false;
+        }
+        let mut above = GetWindow(hwnd, GW_HWNDPREV);
+        while !above.is_null() {
+            let ex = GetWindowLongPtrW(above, GWL_EXSTYLE) as u32;
+            if IsWindowVisible(above) != 0 && ex & WS_EX_TOPMOST == 0 {
+                return true;
+            }
+            above = GetWindow(above, GW_HWNDPREV);
+        }
+    }
+    false
+}
+
+/// Into the topmost band for real (a style bit alone doesn't move it), without
+/// activating it.
+#[cfg(target_os = "windows")]
+fn raise_topmost(hwnd: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    };
+    unsafe {
+        SetWindowPos(
+            hwnd as _,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
+    }
+}
+
 /// Place the widget at `corner` and return the position, for the caller to
 /// store.
 pub fn place_at_corner(window: &WebviewWindow, corner: WidgetCorner) -> Option<Point> {

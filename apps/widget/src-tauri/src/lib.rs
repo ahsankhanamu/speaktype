@@ -290,6 +290,8 @@ pub fn run() {
             {
                 widget_cmds::spawn_device_watcher(app.handle().clone());
             }
+            #[cfg(target_os = "windows")]
+            widget_cmds::spawn_widget_keeper(app.handle().clone());
 
             // The session store (v2 schema; a pre-2 dev DB is reset by design,
             // spec §10). Managed on its own so every surface — commands, the
@@ -555,7 +557,11 @@ pub fn run() {
                             let Some(window) = app.get_webview_window("main") else {
                                 return;
                             };
-                            if window.is_visible().unwrap_or(false) {
+                            // A minimized widget is "visible" to Windows but not
+                            // on screen; this item must bring it back, not hide it.
+                            let on_screen = window.is_visible().unwrap_or(false)
+                                && !window.is_minimized().unwrap_or(false);
+                            if on_screen {
                                 let _ = window.hide();
                                 let _ = show_item.set_text("Show Widget");
                             } else if let Err(e) =
