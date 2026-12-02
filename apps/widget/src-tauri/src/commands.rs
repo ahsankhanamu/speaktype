@@ -1989,17 +1989,37 @@ pub async fn reprocess_history_entry(
 fn show_and_focus_window(window: &tauri::WebviewWindow) -> Result<(), String> {
     let _ = window.unminimize();
     window.show().map_err(|e| e.to_string())?;
-    window.set_focus().map_err(|e| e.to_string())?;
-    // On macOS the very first `set_focus` on a freshly-created window can be
-    // dropped before the window is actually key ([activateAndOrderFront] has
-    // nothing to activate yet). The window then appears but stays non-key, so
-    // the user's first click is eaten purely to focus it — everything needs a
-    // double-click until the window is re-opened. Re-assert focus a moment late.
-    let w = window.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(250));
-        let _ = w.set_focus();
-    });
+    // The widget never activates, so SpeakType is not the foreground app and
+    // Windows refuses a plain `set_focus`: the window would open behind the app
+    // in front and look as if nothing happened. Raise it the way a paste raises
+    // its target.
+    #[cfg(target_os = "windows")]
+    {
+        let raised = window
+            .hwnd()
+            .map(|h| crate::paste::bring_to_front(h.0 as isize))
+            .unwrap_or(false);
+        if !raised {
+            crate::logging::log_message(&format!(
+                "[window] Could not bring {:?} to the front",
+                window.label()
+            ));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        window.set_focus().map_err(|e| e.to_string())?;
+        // On macOS the very first `set_focus` on a freshly-created window can be
+        // dropped before the window is actually key ([activateAndOrderFront] has
+        // nothing to activate yet). The window then appears but stays non-key, so
+        // the user's first click is eaten purely to focus it — everything needs a
+        // double-click until the window is re-opened. Re-assert focus a moment late.
+        let w = window.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let _ = w.set_focus();
+        });
+    }
     Ok(())
 }
 
@@ -2200,6 +2220,7 @@ pub async fn open_settings(app: AppHandle, section: Option<String>) -> Result<()
 #[specta::specta]
 pub fn hide_widget(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("main") {
+        crate::logging::log_message("[widget] Hidden from its menu (tray → Show Widget brings it back)");
         window.hide().map_err(|e| e.to_string())?;
     }
     Ok(())
