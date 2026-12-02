@@ -94,7 +94,8 @@ async fn download_model_inner(app: AppHandle, model_name: String) -> Result<Path
             return Ok(file_path);
         }
         if bin_size > 0 && !temp_path.exists() {
-            crate::segmented_download::rename_with_retry(&file_path, &temp_path).map_err(|e| e.to_string())?;
+            crate::segmented_download::rename_with_retry(&file_path, &temp_path)
+                .map_err(|e| e.to_string())?;
             logging::log_message(&format!(
                 "[downloader] Found incomplete {} ({} bytes) — resuming download",
                 model_name, bin_size
@@ -145,7 +146,8 @@ async fn download_model_inner(app: AppHandle, model_name: String) -> Result<Path
             }
             let total_size = expected_size(&model_name);
             if total_size > 0 && downloaded >= total_size {
-                crate::segmented_download::rename_with_retry(&temp_path, &file_path).map_err(|e| e.to_string())?;
+                crate::segmented_download::rename_with_retry(&temp_path, &file_path)
+                    .map_err(|e| e.to_string())?;
                 remove_expected_size(&model_name);
                 crate::segmented_download::remove_parts_file(&model_name);
                 return Ok(file_path);
@@ -368,7 +370,8 @@ async fn download_inner_single(
         ));
     }
 
-    crate::segmented_download::rename_with_retry(&temp_path, &file_path).map_err(|e| e.to_string())?;
+    crate::segmented_download::rename_with_retry(&temp_path, &file_path)
+        .map_err(|e| e.to_string())?;
     remove_expected_size(&model_name);
     crate::segmented_download::remove_parts_file(&model_name);
 

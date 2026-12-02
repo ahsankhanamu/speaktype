@@ -72,7 +72,9 @@ pub struct LastDictation {
 /// A lock poisoned by an earlier panic: say which, instead of a bare
 /// "Microphone unavailable" that looks like a device problem.
 fn lock_failed(what: &str) -> DictationState {
-    log_message(&format!("[dictation] Can't start: the {what} lock is poisoned by an earlier panic"));
+    log_message(&format!(
+        "[dictation] Can't start: the {what} lock is poisoned by an earlier panic"
+    ));
     controller::mic_unavailable()
 }
 
@@ -116,10 +118,7 @@ fn begin_recording(app: &AppHandle, state: &AppState) -> Result<(), DictationSta
     }
 
     crate::debug::start_session(&settings.model);
-    let mut recorder = state
-        .recorder
-        .lock()
-        .map_err(|_| lock_failed("recorder"))?;
+    let mut recorder = state.recorder.lock().map_err(|_| lock_failed("recorder"))?;
     let buffer = recorder.buffer();
     let app_for_switch = app.clone();
     recorder
@@ -2220,7 +2219,9 @@ pub async fn open_settings(app: AppHandle, section: Option<String>) -> Result<()
 #[specta::specta]
 pub fn hide_widget(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("main") {
-        crate::logging::log_message("[widget] Hidden from its menu (tray → Show Widget brings it back)");
+        crate::logging::log_message(
+            "[widget] Hidden from its menu (tray → Show Widget brings it back)",
+        );
         window.hide().map_err(|e| e.to_string())?;
     }
     Ok(())

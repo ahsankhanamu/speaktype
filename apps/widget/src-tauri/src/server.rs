@@ -841,8 +841,12 @@ mod win {
         with_live(pid, |process| unsafe {
             let mut buffer = [0u16; 1024];
             let mut len = buffer.len() as u32;
-            if QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut len)
-                == 0
+            if QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                buffer.as_mut_ptr(),
+                &mut len,
+            ) == 0
             {
                 return None;
             }
@@ -1162,7 +1166,9 @@ mod tests {
             sidecar_beside(exe),
             std::path::Path::new(r"C:\Program Files\SpeakType\whisper-server.exe")
         );
-        assert!(is_whisper_server(r"C:\Program Files\SpeakType\WHISPER-SERVER.EXE"));
+        assert!(is_whisper_server(
+            r"C:\Program Files\SpeakType\WHISPER-SERVER.EXE"
+        ));
         assert!(!is_whisper_server(r"C:\Windows\System32\notepad.exe"));
     }
 
@@ -1185,9 +1191,15 @@ mod tests {
             .args(["/C", "ping -n 6 127.0.0.1 >NUL"])
             .spawn()
             .unwrap();
-        assert!(process_spawned(child.id()).is_some(), "a live child must be seen");
+        assert!(
+            process_spawned(child.id()).is_some(),
+            "a live child must be seen"
+        );
         let _ = child.kill();
         let _ = child.wait();
-        assert!(process_spawned(child.id()).is_none(), "a reaped child is gone");
+        assert!(
+            process_spawned(child.id()).is_none(),
+            "a reaped child is gone"
+        );
     }
 }
