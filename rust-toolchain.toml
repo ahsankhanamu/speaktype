@@ -1,2 +1,4 @@
 [toolchain]
 channel = "1.93.1"
+# CI runs cargo fmt and clippy, so the pinned toolchain must install them.
+components = ["rustfmt", "clippy"]
