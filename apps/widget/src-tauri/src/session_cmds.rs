@@ -983,7 +983,10 @@ mod tests {
             "unwritten bundle images count zero bytes"
         );
         assert_eq!(rendered.warning.as_deref(), Some("Image 1 is missing."));
-        assert!(rendered.text.contains("images/01-mark.png"));
+        // The bundle path is joined part by part, so the fragment carries the
+        // platform's separator (`\` on Windows): expect it built the same way.
+        let image = std::path::Path::new("images").join("01-mark.png");
+        assert!(rendered.text.contains(&image.display().to_string()));
     }
 
     fn detail_saying(text: &str, preface: Option<&str>) -> SessionDetail {
