@@ -451,11 +451,19 @@ fn watch_command(server: &std::path::Path, _owner: u32, args: &[String]) -> (Str
 /// fd 9 after two seconds, so a crash or force-quit surfaces as a closed pipe
 /// at once. The loop then kills the server within a second instead of leaving
 /// it for an hour-long transcription to finish.
+///
+/// `running` judges the `ps` state by its first character only: a killed app is
+/// a zombie until its parent reaps it, and `ps` decorates that state with flag
+/// letters (`Z+` for a foreground terminal group, `Zs`, `ZN`, …), so comparing
+/// the whole string with a bare `Z` calls those apps alive and waits out the
+/// server. Anything `ps` does not positively report as a live state — gone,
+/// hidden, or any zombie — reads dead, and only a live app keeps its server.
 #[cfg(not(windows))]
 fn watcher_script() -> String {
     r#"export PATH="$(dirname "$0"):$PATH"
-running() { pid=$(ps -o pid= -p "$1" 2>/dev/null) || return 1
-  [ -n "$pid" ] && [ "$(ps -o state= -p "$1" 2>/dev/null | tr -d ' ')" != Z ]; }
+running() { state=$(ps -o state= -p "$1" 2>/dev/null | tr -d ' ')
+  case $state in ""|Z*) return 1 ;; esac
+  return 0; }
 owner=$1; shift
 "$0" "$@" </dev/null 9>&- &
 srv=$!
