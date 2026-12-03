@@ -1,0 +1,4 @@
+# Golden fixtures and generated bindings are compared byte for byte in tests,
+# so every checkout (Windows included) keeps them with LF line endings.
+crates/speaktype-session/tests/golden/** text eol=lf
+apps/widget/webui/src/lib/bindings.ts text eol=lf
