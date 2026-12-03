@@ -142,6 +142,12 @@ mod tests {
         let generated = std::fs::read_to_string(&out).expect("read generated");
         let committed =
             std::fs::read_to_string(bindings_path()).expect("committed bindings.ts is missing");
+        // A Windows checkout keeps this file with CRLF endings (git's
+        // `core.autocrlf` converts on checkout) while the export always writes
+        // LF: line endings belong to the checkout, not the bindings, so compare
+        // the content with both normalised rather than call good bindings stale.
+        let generated = generated.replace("\r\n", "\n");
+        let committed = committed.replace("\r\n", "\n");
         assert_eq!(
             generated, committed,
             "apps/widget/webui/src/lib/bindings.ts is stale — regenerate with \
